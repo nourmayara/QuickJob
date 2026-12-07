@@ -8,7 +8,7 @@ import styles from "@/app/admin/finance/finance.module.css";
 export type TransactionRow = {
   id: string; status: string; mission: string; missionId: number; engagementId: number; recruiter: string; worker: string;
   stripeIntentId: string | null; totalMillimes: number; commissionBps: number; commissionMillimes: number;
-  workerMillimes: number; stripeAmount: number; stripeCurrency: string; createdAt: string; paidAt: string | null;
+  workerMillimes: number; createdAt: string; paidAt: string | null;
   dueAt: string | null; overdue: boolean; disputed: boolean;
   payout: { createdAt: string; reversedAt: string | null } | null;
   refund: { status: string; reason: string; createdAt: string; completedAt: string | null; stripeRefundId: string | null } | null;
@@ -21,9 +21,6 @@ const canReconcile = (row: TransactionRow) => !!row.stripeIntentId && ["PENDING"
 const needsAttention = (row: TransactionRow) => row.overdue || row.disputed || canReconcile(row) ||
   row.status === "FAILED" || row.refund?.status === "REQUESTED" || row.refund?.status === "FAILED";
 
-const stripeAmount = (row: TransactionRow) => new Intl.NumberFormat("fr-FR", {
-  style: "currency", currency: row.stripeCurrency,
-}).format(row.stripeAmount / 100);
 const normalize = (text: string) => text.trim().toLocaleLowerCase("fr").normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
 function PaymentStatus({ status }: { status: string }) {
@@ -105,9 +102,9 @@ function TransactionDetails({ row, onClose, onSuccess }: {
           </dl>
         </section>
         <section>
-          <h3>Paiement Stripe · mode test</h3>
+          <h3>Paiement · mode test</h3>
           <dl className={styles.facts}>
-            <div><dt>Montant Stripe</dt><dd>{stripeAmount(row)}</dd></div>
+            <div><dt>Montant payé</dt><dd>{formatDinars(row.totalMillimes)}</dd></div>
             <div><dt>Créé le (Tunis)</dt><dd>{row.createdAt}</dd></div>
             <div><dt>Payé le (Tunis)</dt><dd>{row.paidAt ?? "—"}</dd></div>
             <div><dt>Échéance (Tunis)</dt><dd>{row.dueAt ?? "—"}{row.overdue && " · En retard"}</dd></div>
@@ -189,7 +186,7 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
       }}>Réinitialiser les filtres</button>}
     </div> : <div className="rq-table-scroll">
       <table className={`rq-table ${styles.table}`} role="table" aria-label="Transactions Stripe en mode test">
-        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Mission</th><th role="columnheader" scope="col">Statut</th><th role="columnheader" scope="col">Contrat · DT</th><th role="columnheader" scope="col">Stripe · test</th><th role="columnheader" scope="col">Actions</th></tr></thead>
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Mission</th><th role="columnheader" scope="col">Statut</th><th role="columnheader" scope="col">Contrat · DT</th><th role="columnheader" scope="col">Paiement · DT</th><th role="columnheader" scope="col">Actions</th></tr></thead>
         <tbody role="rowgroup">{filtered.map(row => <tr key={row.id} role="row" data-attention={needsAttention(row)}>
           <td role="cell"><strong>{row.mission}</strong><small>{row.recruiter} · {row.createdAt}</small></td>
           <td role="cell"><div className={styles.rowStatus}>
@@ -199,7 +196,7 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
               canReconcile(row) ? "Vérification possible" : "À examiner"}</small>}
           </div></td>
           <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">Contrat · DT</span>{formatDinars(row.totalMillimes)}</td>
-          <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">Stripe · test</span>{stripeAmount(row)}</td>
+          <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">Paiement · DT</span>{formatDinars(row.totalMillimes)}</td>
           <td role="cell"><button type="button" className="rq-button" aria-haspopup="dialog"
             aria-label={`Voir les détails de la mission ${row.mission}, transaction du ${row.createdAt}`}
             onClick={event => { trigger.current = event.currentTarget; setSelectedId(row.id); }}>Voir les détails</button></td>

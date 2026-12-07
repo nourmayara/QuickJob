@@ -1,8 +1,14 @@
 import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
+import { PNG } from "pngjs";
 
-type Contract = { reference: string; content: string; party: string; acceptedAt: Date | null };
+type Contract = {
+  reference: string; content: string; party: string; acceptedAt: Date | null;
+  templateVersion?: string; contentHash?: string | null;
+  signature?: { signerNameSnapshot: string; signerRole: string; signedAt: Date; consentText: string; signatureData: Uint8Array } | null;
+};
 type TableRow = [label: string, value: string];
 
 const pageWidth = 595.28;
@@ -101,7 +107,8 @@ export async function electronicContractPdf(contract: Contract, status: string) 
   const signer = partyLine?.match(/^Parties — QuickJob et (.*) \([^()]*\) · (?:RECRUTEUR|TRAVAILLEUR)$/u)?.[1];
   const role = contract.party === "RECRUTEUR" ? "Recruteur" : contract.party === "TRAVAILLEUR" ? "Travailleur" : contract.party;
   const pages: string[][] = [];
-  let page: string[];
+  const signatureImage = contract.signature ? decodeSignature(contract.signature.signatureData) : null;
+  let page!: string[];
   let y = 0;
 
   function text(value: string, x: number, top: number, size = 10.5, bold = false, color = ink) {
@@ -215,6 +222,18 @@ export async function electronicContractPdf(contract: Contract, status: string) 
     ["Statut du contrat", status],
     ["Date d’acceptation", contract.acceptedAt ? `${acceptanceDate.format(contract.acceptedAt)} (heure de Tunis)` : "—"],
   ]);
+  if (contract.signature && signatureImage) {
+    reserve(132);
+    text("Signature manuscrite enregistrée", margin, y + 10, 10, true, navy);
+    const displayWidth = Math.min(220, signatureImage.width);
+    const displayHeight = Math.min(82, displayWidth * signatureImage.height / signatureImage.width);
+    rectangle(margin, y + 18, displayWidth + 20, displayHeight + 16, pale);
+    page.push(`q ${displayWidth} 0 0 ${displayHeight} ${margin + 10} ${pageHeight - y - 26 - displayHeight} cm /Signature Do Q`);
+    y += displayHeight + 48;
+    paragraph(`Consentement : ${contract.signature.consentText}`);
+    paragraph(`Empreinte SHA-256 du contrat : ${contract.contentHash ?? "Non disponible"}`);
+    paragraph(`Version du contrat : ${contract.templateVersion ?? "legacy-v1"}. Signature électronique simple réalisée via QuickJob, sans certificat qualifié ni signature PAdES.`);
+  }
 
   const pageCount = pages.length;
   pages.forEach((commands, index) => {
@@ -224,14 +243,27 @@ export async function electronicContractPdf(contract: Contract, status: string) 
     const pageLabel = `Page ${index + 1} / ${pageCount}`;
     text(pageLabel, pageWidth - margin - measure(pageLabel, 8.5), pageHeight - 32, 8.5, false, muted);
   });
-  return writePdf(pages, logo);
+  return writePdf(pages, logo, signatureImage);
 }
 
 const logoWidth = 360;
 const logoHeight = 158;
 
-function writePdf(pages: string[][], logo: Buffer) {
-  const pageIds = pages.map((_page, index) => 6 + index * 2);
+function decodeSignature(data: Uint8Array) {
+  const png = PNG.sync.read(Buffer.from(data), { checkCRC: true });
+  const rgb = Buffer.alloc(png.width * png.height * 3);
+  for (let source = 0, target = 0; source < png.data.length; source += 4) {
+    const alpha = png.data[source + 3] / 255;
+    rgb[target++] = Math.round(png.data[source] * alpha + 255 * (1 - alpha));
+    rgb[target++] = Math.round(png.data[source + 1] * alpha + 255 * (1 - alpha));
+    rgb[target++] = Math.round(png.data[source + 2] * alpha + 255 * (1 - alpha));
+  }
+  return { width: png.width, height: png.height, data: deflateSync(rgb) };
+}
+
+function writePdf(pages: string[][], logo: Buffer, signature: ReturnType<typeof decodeSignature> | null) {
+  const resourceCount = signature ? 6 : 5;
+  const pageIds = pages.map((_page, index) => resourceCount + 1 + index * 2);
   const objects: (string | Buffer)[] = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${pages.length} /Kids [${pageIds.map(id => `${id} 0 R`).join(" ")}] >>`,
@@ -242,10 +274,14 @@ function writePdf(pages: string[][], logo: Buffer) {
       logo, Buffer.from("\nendstream"),
     ]),
   ];
+  if (signature) objects.push(Buffer.concat([
+    Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${signature.width} /Height ${signature.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${signature.data.length} >>\nstream\n`),
+    signature.data, Buffer.from("\nendstream"),
+  ]));
   for (const [index, commands] of pages.entries()) {
     const stream = commands.join("\n") + "\n";
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Logo 5 0 R >> >> /Contents ${pageIds[index] + 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Logo 5 0 R${signature ? " /Signature 6 0 R" : ""} >> >> /Contents ${pageIds[index] + 1} 0 R >>`,
       `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}endstream`,
     );
   }

@@ -5,13 +5,14 @@ import { hasValidatedCheckOut } from "./engagement-attendance";
 import { calculateEngagementAmounts } from "./financial-amounts";
 import { closeCompletedMission } from "./mission-financial-closure";
 import { stripeTestAmount, stripeTestCurrency } from "./stripe-test";
+import { validElectronicContract } from "./contract-security";
 
 export function loadEngagementPayment(tx: Prisma.TransactionClient, id: string) {
   return tx.engagementPayment.findUnique({
     where: { id },
     include: { engagement: { include: {
       application: { select: { missionId: true, status: true, mission: { select: { status: true } } } },
-      contracts: { select: { party: true, acceptedAt: true } },
+      contracts: { include: { signature: { select: { contractHash: true, signatureHash: true, signatureData: true } } } },
       disputes: { where: { resolvedAt: null }, select: { id: true } },
     } } },
   });
@@ -31,7 +32,7 @@ export function canReconcileEngagement(payment: Payment) {
   if (application.status !== "ACCEPTED" ||
       !["PUBLISHED", "FULL", "CLOSED", "IN_PROGRESS", "COMPLETED"].includes(application.mission.status) ||
       engagement.disputes.length || contracts.length !== 2 ||
-      !["RECRUTEUR", "TRAVAILLEUR"].every(party => contracts.some(contract => contract.party === party && contract.acceptedAt))) {
+      !["RECRUTEUR", "TRAVAILLEUR"].every(party => contracts.some(contract => contract.party === party && validElectronicContract(contract)))) {
     return false;
   }
   try {

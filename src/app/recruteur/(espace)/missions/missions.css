@@ -21,6 +21,12 @@
 @media(max-width:480px){.rqm-kpi{flex-direction:column;align-items:flex-start;position:relative;padding:14px 12px}.rqm-kpi>.qj-soft-icon{width:40px;height:40px;position:absolute;right:10px;top:12px}.rqm-kpi strong{display:block;min-height:39px;padding-right:42px;font-size:27px}.rqm-kpi h2{font-size:11px;margin-top:5px}.rqm-kpi p{font-size:9px;min-height:27px}.rqm-select{flex-basis:calc(50% - 5px)}.rqm-filters>.rqm-select:nth-of-type(3){flex-basis:100%}.rqm-grid{grid-template-columns:1fr}.rqm-grid .rqm-photo{height:165px}.rqm-tabs>a{border-radius:14px}.rqm-toolbar{gap:10px}.rqm-hero-copy>p{font-size:9px}.rqm-hero h1{font-size:28px;letter-spacing:-1px}}
 @media(prefers-reduced-motion:reduce){.rqm-page *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
+.rqm-toolbar{justify-content:flex-end;align-items:center;margin-bottom:10px}
+
+.rqm-card-status{grid-column:3;grid-row:1;display:grid;justify-items:end;gap:6px;align-self:start}.rqm-card-status>.rq-badge{border-radius:16px;padding:7px 10px}.rqm-replacement-required{padding:5px 8px;border:1px solid #f4cbd4;border-radius:10px;background:#fff0f3;color:#a13f59;font-size:8px;font-weight:800;text-align:center}.rqm-actions>a.rqm-replacement-manage{background:linear-gradient(145deg,#fff6bd,#ffd85e);border-color:#ffe177;color:#2656a8}
+@media(max-width:1000px){.rqm-card-status{grid-column:1;grid-row:1;z-index:2;margin:8px}}
+@media(max-width:760px){.rqm-card-status{position:absolute;top:22px;right:22px;margin:0;z-index:3;max-width:150px}}
+
 /* Mission cards — shared premium 3D / aurora direction with the worker marketplace. */
 .rqm-card{grid-template-columns:minmax(260px,1.25fr) minmax(330px,2fr) minmax(150px,.7fr);grid-template-rows:auto auto auto;gap:9px 16px;padding:12px 14px;border-radius:25px;background:linear-gradient(125deg,#ffffffed,#eef5ffdf 60%,#fff6dcd6);border-color:#ffffffed;box-shadow:0 13px 28px #315f9d20,inset 0 2px 1px #fff;overflow:hidden;position:relative;isolation:isolate;transition:transform .24s ease,box-shadow .24s ease}
 .rqm-card::after{content:"";position:absolute;right:-50px;bottom:-70px;width:180px;height:150px;z-index:-1;border-radius:50%;background:#ffe48470;filter:blur(30px)}

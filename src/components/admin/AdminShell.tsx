@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import QuickJobLogo from "@/components/QuickJobLogo";
 import LogoutButton from "@/components/LogoutButton";
 import Icon, { type IconName } from "@/components/recruiter/Icon";
-import SoftIcon from "@/components/SoftIcon";
+import DashboardAutoRefresh from "@/components/DashboardAutoRefresh";
 
 const adminLinks: [string, string, IconName][] = [
   ["/dashboard/administrateur", "Tableau de bord", "home"],
@@ -23,7 +23,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const title = adminLinks.find(([href]) => pathname.startsWith(href))?.[1] ?? "Administration";
-  return <div className="rq-app qj-platform-shell qj-admin-shell">
+  return <div className="rq-app qj-platform-shell qj-admin-shell"><DashboardAutoRefresh />
     <a className="rq-skip" href="#admin-content">Aller au contenu</a>
     {open && <button className="rq-overlay" onClick={() => setOpen(false)} aria-label="Fermer la navigation" />}
     <aside className={`rq-sidebar ${open ? "is-open" : ""}`} aria-label="Espace administrateur">
@@ -33,7 +33,6 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         const active = pathname.startsWith(href);
         return <Link key={href} href={href} className={`rq-nav-link ${active ? "is-active" : ""}`} aria-current={active ? "page" : undefined} onClick={() => setOpen(false)}><Icon name={icon} /><span>{label}{href === "/admin/recruteurs" && <PendingRecruiters />}</span>{active && <i />}</Link>;
       })}</nav>
-      <div className="qj-admin-emblem" aria-hidden="true"><SoftIcon name="shield" size={38} /><span>Administration sécurisée</span></div>
       <div className="rq-sidebar-bottom"><LogoutButton /></div>
     </aside>
     <div className="rq-workspace"><header className="rq-header"><div className="rq-header-left"><button className="rq-menu rq-icon-button" onClick={() => setOpen(!open)} aria-label="Ouvrir la navigation" aria-expanded={open} aria-controls="admin-navigation"><Icon name="menu" /></button><span>Administration QuickJob <span className="rq-breadcrumb">/</span> <strong>{title}</strong></span></div><NotificationIndicator /></header><main className="rq-content" id="admin-content">{children}</main></div>

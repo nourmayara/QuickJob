@@ -14,7 +14,6 @@ export const GET = protectedRoute(["ADMIN", "RECRUTEUR"], async (_request, conte
   });
   if (!payment?.paidAt || !payment.stripeIntentId) return fail(404, "Justificatif introuvable.");
   const { engagement } = payment;
-  const stripeTotal = new Intl.NumberFormat("fr-FR", { style: "currency", currency: payment.stripeCurrency }).format(payment.stripeAmount / 100);
   const content = [
     "QuickJob · Justificatif de paiement en mode test",
     `Mission — ${engagement.application.mission.title}`,
@@ -24,7 +23,7 @@ export const GET = protectedRoute(["ADMIN", "RECRUTEUR"], async (_request, conte
     `Rémunération ${formatDinars(engagement.workerMillimes)}`,
     `Commission ${engagement.commissionBps / 100} % · ${formatDinars(engagement.commissionMillimes)}`,
     `Total contractuel ${formatDinars(engagement.totalMillimes)}`,
-    `Montant Stripe test ${stripeTotal}. Simulation de 1 DT pour 1 EUR, arrondie au centime.`,
+    `Montant payé ${formatDinars(engagement.totalMillimes)}`,
   ].join("\n\n");
   return new Response(contractPdf(content), { headers: {
     "Content-Type": "application/pdf",

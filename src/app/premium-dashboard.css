@@ -284,6 +284,18 @@ body.qj-clay .rq-app.qj-platform-shell .rq-page-heading :is(.rq-eyebrow,p:not(.r
 @media(max-height:850px) and (min-width:761px){body.qj-clay .rq-app.qj-platform-shell .qj-sidebar-character{display:none}body.qj-clay .rq-app.qj-worker-shell .wk-sidebar-tip{display:block}body.qj-clay .rq-app.qj-platform-shell .rq-nav-link{min-height:37px;padding-block:7px}}
 @media(max-width:760px){body.qj-clay .rq-app.qj-platform-shell .rq-sidebar{width:min(290px,88vw);border-radius:0 26px 26px 0;overflow-y:auto}body.qj-clay .rq-app.qj-platform-shell .rq-workspace{margin-left:0}body.qj-clay .rq-app.qj-platform-shell .qj-sidebar-character,body.qj-clay .rq-app.qj-platform-shell .qj-admin-emblem{display:none}body.qj-clay .rq-app.qj-worker-shell .wk-sidebar-tip{display:block}}
 
+/* Keep navigation scrollable while the session action remains visible. */
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar{overflow:hidden}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar :is(.rq-brand,.rq-nav-label){flex:none}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar>nav{position:relative;z-index:2;flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#6f9ed2 transparent;padding-right:3px}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar>nav::-webkit-scrollbar{width:5px}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar>nav::-webkit-scrollbar-thumb{border-radius:999px;background:#6f9ed299}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar-bottom{position:relative;z-index:3;flex:none;margin-top:8px;padding:11px 0 0;border-top:1px solid #ffffff8f;background:linear-gradient(180deg,transparent,#dcecffb8 24%)}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar-bottom>div{width:100%}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar-bottom .button{width:100%;min-height:44px;padding:10px 13px;justify-content:flex-start;gap:9px;color:#173b79;border:1px solid #ffffffb8;background:linear-gradient(145deg,#ffffffb8,#e7f1ffad);box-shadow:inset 0 1px 1px #fff,0 7px 17px #275b9f18;transition:transform .2s ease,background-color .2s ease,box-shadow .2s ease,color .2s ease}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar-bottom .button:hover{color:#0f3180;background:#fff;box-shadow:inset 0 1px 1px #fff,0 9px 20px #275b9f2b;transform:translateY(-1px)}
+body.qj-clay .rq-app.qj-platform-shell .rq-sidebar-bottom .button svg{color:currentColor}
+
 /* One compact, responsive filter language across every QuickJob workspace. */
 body.qj-clay .rq-app .qj-filter-bar{display:flex;align-items:flex-end;flex-wrap:wrap;gap:11px 13px;margin:0 0 18px;padding:14px 16px;border:1px solid #ffffffdf;border-radius:20px;background:linear-gradient(125deg,#ffffffc7,#edf5ffb8 58%,#fff9e9a3);box-shadow:0 9px 24px #2352941d,inset 0 1px 0 #fff;backdrop-filter:blur(16px)}
 body.qj-clay .rq-app .qj-filter-field{display:grid;flex:1 1 145px;gap:6px;min-width:130px;color:#17386f;font-size:11px;font-weight:700;line-height:1.25}

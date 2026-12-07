@@ -44,20 +44,25 @@ try {
   const p1 = await apply(a, m1), p2 = await apply(a, m2), p3 = await apply(a, m3);
   check((await calendar(a)).events.filter(e => e.type === "PENDING").length === 3, "Pending events synchronized");
   await accept(r, p1);
-  check((await calendar(a)).events.some(e => e.id === `application-${p1.id}` && e.type === "ACCEPTED" && e.startAt === "2036-01-15T08:00:00.000Z"), "Confirmed event synchronized");
+  check(!(await calendar(a)).events.some(e => e.id === `application-${p1.id}`), "Unsigned accepted mission stays out of the confirmed calendar");
   await accept(r2, p2, 409);
   check((await db.application.findUniqueOrThrow({ where: { id: p2.id } })).status === "PENDING", "Conflict rolls back acceptance");
   await call(`${sp}/${s.id}`, 409, a, "PATCH", { ...slot, kind: "UNAVAILABLE" });
   await call(`${sp}/${s.id}`, 200, a, "DELETE");
   await call(sp, 409, a, "POST", { ...slot, startTime: "10:00", endTime: "11:00", kind: "UNAVAILABLE" });
+  await call(sp, 201, a, "POST", slot);
   await accept(r2, p3);
   await call(`/api/missions/${m3.id}`, 409, r2, "PATCH", { startTime: "11:30" });
   check((await db.mission.findUniqueOrThrow({ where: { id: m3.id } })).startTime === "12:00", "Reschedule conflict rolls back");
+  const bp = await apply(b, m1);
   const u = await (await call(sp, 201, b, "POST", { ...slot, kind: "UNAVAILABLE" })).json();
-  const bp = await apply(b, m1); await accept(r, bp, 409);
-  await call(`${sp}/${u.id}`, 200, b, "DELETE"); await accept(r, bp);
+  await accept(r, bp, 409);
+  await call(`${sp}/${u.id}`, 200, b, "DELETE");
+  await call(sp, 201, b, "POST", slot);
+  await accept(r, bp);
   await call(`/api/applications/${bp.id}`, 200, b, "PATCH", { status: "CANCELLED" });
   check(!(await calendar(b)).events.some(e => e.id === `application-${bp.id}`), "Withdrawal synchronizes calendar");
+  await call(sp, 201, c, "POST", slot);
   const c1 = await apply(c, m1), c2 = await apply(c, m2);
   const race = await Promise.all([[r, c1], [r2, c2]].map(([actor, app]) => fetch(`${base}/api/applications/${app.id}`, { method: "PATCH", headers: { Cookie: actor.cookie, "Content-Type": "application/json" }, body: JSON.stringify({ status: "ACCEPTED" }) })));
   check(race.filter(x => x.status === 200).length === 1 && race.filter(x => x.status === 409).length === 1, "Concurrent cross-mission confirmations cannot overlap");
@@ -74,21 +79,23 @@ try {
     browser = await openWorkerBrowser(base); await browser.cookie(a.cookie);
     await browser.cdp("Emulation.setTimezoneOverride", { timezoneId: "America/New_York" });
     await browser.go("/dashboard/travailleur/calendrier?month=2036-01");
-    check(await browser.evaluate("document.querySelectorAll('.wk-calendar-event.accepted').length >= 3 && document.querySelectorAll('.wk-calendar-event.pending').length >= 2"), "Blue pending and purple accepted events");
+    check(await browser.evaluate("document.querySelectorAll('.wk-calendar-event.pending').length >= 2"), "Pending calendar events remain visible before contract confirmation");
+    await browser.until("Object.keys([...document.querySelectorAll('button')].find(button => button.textContent.includes('Déclarer un créneau')) || {}).some(key => key.startsWith('__reactProps'))");
     await browser.evaluate("[...document.querySelectorAll('button')].find(button => button.textContent.includes('Déclarer un créneau')).click()");
     await browser.until("!!document.querySelector('[role=dialog]')");
-    await browser.evaluate("(() => { const form=document.querySelector('[role=dialog] form'); const values={date:'2036-01-20',startTime:'08:00',endTime:'10:00',kind:'AVAILABLE',note:'Créneau navigateur'}; for(const [key,value] of Object.entries(values)) form.querySelector('[name='+key+']').value=value; form.querySelector('button:not([type=button])').click(); })()");
+    await browser.evaluate("(() => { const form=document.querySelector('[role=dialog] form'); const values={date:'2036-01-20',startTime:'08:00',endTime:'10:00',kind:'AVAILABLE',note:'Créneau navigateur'}; for(const [key,value] of Object.entries(values)) { const control=form.querySelector('[name='+key+']'); const prototype=control instanceof HTMLSelectElement?HTMLSelectElement.prototype:control instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype,'value').set.call(control,value); control.dispatchEvent(new Event('input',{bubbles:true})); control.dispatchEvent(new Event('change',{bubbles:true})); } form.requestSubmit(); })()");
     await browser.until("!!document.querySelector('.rq-success') && [...document.querySelectorAll('.wk-calendar-day .available')].some(e=>e.textContent.includes('08:00'))");
     const bs = await db.availability.findFirstOrThrow({ where: { workerId: a.id, note: "Créneau navigateur" } });
     check(bs.startAt.toISOString() === "2036-01-20T07:00:00.000Z", "Browser timezone does not shift Tunis time");
+    await browser.until(`!!document.querySelector('[data-event-id="slot-${bs.id}"]')`);
     await browser.evaluate(`document.querySelector('[data-event-id="slot-${bs.id}"]').click()`);
     await browser.until("document.body.textContent.includes('Modifier ce créneau')");
     await browser.evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Modifier ce créneau').click()");
     await browser.until("document.body.textContent.includes('Modifier mon créneau')");
-    await browser.evaluate("document.querySelector('form [name=endTime]').value='11:00'; document.querySelector('.rq-form .rq-form-actions button:not([type=button])').click()");
+    await browser.evaluate("(() => { const form=document.querySelector('#availability-form'); const input=form.querySelector('[name=endTime]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'11:00'); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); form.requestSubmit(); })()");
     await browser.until("[...document.querySelectorAll('.wk-calendar-day .available')].some(e=>e.textContent.includes('11:00'))");
     check((await db.availability.findUniqueOrThrow({ where: { id: bs.id } })).endAt.toISOString() === "2036-01-20T10:00:00.000Z", "Browser edit persists");
-    await browser.evaluate(`document.querySelector('[data-event-id="application-${p1.id}"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-event-id="application-${p2.id}"]').click()`);
     await browser.until("document.body.textContent.includes('Voir la candidature et la mission')");
     for (const width of [1440, 900, 390]) {
       await browser.cdp("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: width < 760 });
@@ -106,9 +113,15 @@ try {
   console.log(`${checks} contrôles calendrier réussis : disponibilités, fuseaux, conflits, concurrence, favoris${browser ? ', navigateur et responsive' : ''}.`);
 } finally {
   if (browser) await browser.close();
-  const ids = users.map(u => u.id);
-  await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
-  await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
-  await db.user.deleteMany({ where: { id: { in: ids } } });
+  if (process.env.QUICKJOB_ISOLATED_TEST_DB !== "1") {
+    const ids = users.map(u => u.id);
+    const engagements = await db.engagement.findMany({ where: { application: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } }, select: { id: true } });
+    const engagementIds = engagements.map(item => item.id);
+    await db.engagementContract.deleteMany({ where: { engagementId: { in: engagementIds } } });
+    await db.engagement.deleteMany({ where: { id: { in: engagementIds } } });
+    await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
+    await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+  }
   await db.$disconnect();
 }

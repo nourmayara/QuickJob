@@ -4,6 +4,7 @@ import { fail, protectedRoute } from "@/lib/api";
 import { calculateEngagementAmounts } from "@/lib/financial-amounts";
 import { stripeTestAmount, stripeTestClient, stripeTestCurrency } from "@/lib/stripe-test";
 import { hasValidatedCheckOut } from "@/lib/engagement-attendance";
+import { validElectronicContract } from "@/lib/contract-security";
 
 const paymentInput = z.object({ engagementId: z.number().int().positive().max(2_147_483_647) }).strict();
 
@@ -21,18 +22,18 @@ export const POST = protectedRoute(["RECRUTEUR"], async (request, _context, recr
     });
     if (!locked.count) return { error: fail(404, "Engagement introuvable.") };
     const engagement = await tx.engagement.findUniqueOrThrow({
-      where: { id }, include: { contracts: true, payment: true, disputes: { where: { resolvedAt: null }, select: { id: true } } },
+      where: { id }, include: { contracts: { include: { signature: { select: { contractHash: true, signatureHash: true, signatureData: true } } } }, payment: true, disputes: { where: { resolvedAt: null }, select: { id: true } } },
     });
     if (engagement.status !== "AWAITING_PAYMENT" || !hasValidatedCheckOut(engagement) || engagement.disputes.length ||
         (engagement.payment && !["PENDING", "FAILED"].includes(engagement.payment.status)) ||
-        engagement.contracts.length !== 2 || engagement.contracts.some(contract => !contract.acceptedAt)) {
+        engagement.contracts.length !== 2 || engagement.contracts.some(contract => !validElectronicContract(contract))) {
       return { error: fail(409, "Cet engagement ne peut pas être payé.") };
     }
     const amounts = calculateEngagementAmounts(engagement.workerMillimes, engagement.commissionBps);
     if (engagement.currency !== "TND" || amounts.totalMillimes !== engagement.totalMillimes ||
         amounts.commissionMillimes !== engagement.commissionMillimes) return { error: fail(409, "Montant contractuel incohérent.") };
     const stripeAmount = stripeTestAmount(amounts.totalMillimes);
-    if (stripeAmount < 50 || stripeAmount > 99_999_999) return { error: fail(409, "Le total est hors des limites du paiement carte de test en EUR.") };
+    if (stripeAmount < 50 || stripeAmount > 99_999_999) return { error: fail(409, "Le total est hors des limites du paiement par carte de test.") };
     if (!process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") || !process.env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")) {
       return { error: fail(503, "Configurez les clés Stripe et le webhook de test avant de payer.") };
     }

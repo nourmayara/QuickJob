@@ -9,7 +9,7 @@ export default async function FinancialOverview({ role, userId }: { role: string
     application: role === "RECRUTEUR" ? { mission: { recruiterId: userId } } : { workerId: userId },
   };
   const now = new Date();
-  const [paid, pending, late, disputes, outstandingContracts, transactions, currencies, refunds] = await Promise.all([
+  const [paid, pending, late, disputes, outstandingContracts, transactions, refunds] = await Promise.all([
     prisma.engagement.aggregate({
       where: { ...scope, payment: { status: "SUCCEEDED", payout: { isNot: null } } },
       _sum: { workerMillimes: true, commissionMillimes: true, totalMillimes: true },
@@ -24,20 +24,14 @@ export default async function FinancialOverview({ role, userId }: { role: string
       where: { party: role, acceptedAt: null, engagement: { ...scope, status: "AWAITING_CONTRACTS", startAt: { gt: now } } },
     }),
     prisma.engagementPayment.count({ where: { engagement: scope } }),
-    role === "ADMIN" ? prisma.engagementPayment.groupBy({
-      by: ["stripeCurrency"], where: { status: "SUCCEEDED" }, _sum: { stripeAmount: true },
-    }) : [],
     role === "ADMIN" ? prisma.engagement.aggregate({
       where: { payment: { status: "REFUNDED" } }, _sum: { commissionMillimes: true },
     }) : null,
   ]);
   const amount = (millimes: number | null) => formatDinars(millimes ?? 0);
   if (role === "ADMIN") {
-    const received = currencies.length ? currencies.map(({ stripeCurrency, _sum }) =>
-      new Intl.NumberFormat("fr-FR", { style: "currency", currency: stripeCurrency }).format((_sum.stripeAmount ?? 0) / 100),
-    ) : [new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(0)];
     const metrics = [
-      { label: "Paiements reçus", values: received, note: "Stripe en mode test, après remboursements." },
+      { label: "Paiements reçus", values: [amount(paid._sum.totalMillimes)], note: "Montants contractuels encaissés, après remboursements." },
       { label: "Commissions QuickJob", values: [amount((paid._sum.commissionMillimes ?? 0) + (refunds?._sum.commissionMillimes ?? 0))], note: "Frais de service contractuels, avant annulations." },
       { label: "Rémunérations versées", values: [amount(paid._sum.workerMillimes)], note: "Versements simulés aux travailleurs." },
       { label: "Paiements en attente", values: [pending._count._all], note: `${amount(pending._sum.workerMillimes)} de rémunérations restant à verser en simulation.` },

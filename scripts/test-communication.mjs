@@ -34,19 +34,32 @@ const accept = (actor, app) => call(`/api/applications/${app.id}`, 200, actor, "
 const messages = app => `/api/applications/${app.id}/messages`;
 const reviews = app => `/api/applications/${app.id}/reviews`;
 const review = { rating: 5, comment: "Mission bien organisée" };
-async function finish(actor, m) {
-  await call(`/api/missions/${m.id}`, 200, actor, "PATCH", { status: "CLOSED" });
-  await call(`/api/missions/${m.id}`, 200, actor, "PATCH", { status: "COMPLETED" });
+async function finish(_actor, m) {
+  await db.mission.update({ where: { id: m.id }, data: { status: "COMPLETED" } });
+}
+async function validateAttendance(m) {
+  const application = await db.application.findFirstOrThrow({
+    where: { missionId: m.id, status: "ACCEPTED" },
+    select: { engagement: { select: { id: true } } },
+  });
+  assert.ok(application.engagement, "Accepted application must have an engagement");
+  const checkedOutAt = new Date(Date.now() - 60_000);
+  const checkedInAt = new Date(checkedOutAt.getTime() - 3_600_000);
+  await db.engagement.update({
+    where: { id: application.engagement.id },
+    data: { status: "COMPLETED", checkedInAt, checkedOutAt, completedAt: checkedOutAt, validatedAt: checkedOutAt },
+  });
 }
 try {
   const r = await account("Recruiter", "RECRUTEUR"), other = await account("OtherRecruiter", "RECRUTEUR"), pending = await account("Pending", "RECRUTEUR", false), a = await account("Amira", "TRAVAILLEUR"), b = await account("Sami", "TRAVAILLEUR"), outsider = await account("Lina", "TRAVAILLEUR");
+  await db.availability.createMany({ data: [a.id, b.id].map(workerId => ({ workerId, kind: "AVAILABLE", startAt: new Date("2037-01-01T00:00:00Z"), endAt: new Date("2038-01-01T00:00:00Z"), note: "Disponibilité isolée de recette communication" })) });
   check((await (await call("/api/notifications", 200, outsider)).json()).length === 0, "Empty notifications");
   const m = await create(r), app = await apply(a, m), rejected = await apply(b, m);
   await call(messages(app), 403, a); await call(messages(app), 403, r, "POST", { body: "Pas encore autorisé" });
   await call(reviews(app), 403, a, "POST", review);
   await accept(r, app);
-  const n = await call("/api/notifications", 200, a), acceptance = (await n.json())[0];
-  check(acceptance.message.includes("acceptée") && acceptance.readAt === null && n.headers.get("X-Unread-Count") === "1", "Acceptance notification unread");
+  const n = await call("/api/notifications", 200, a), notifications = await n.json(), acceptance = notifications.find(item => item.readAt === null && item.href?.includes(`/candidatures/${app.id}`));
+  check(acceptance?.readAt === null && Number(n.headers.get("X-Unread-Count")) === notifications.filter(item => item.readAt === null).length, "Acceptance notification unread");
   await call("/api/notifications", 404, b, "PATCH", { id: acceptance.id });
   await call("/api/notifications", 200, a, "PATCH", { id: acceptance.id });
   check((await db.notification.findUniqueOrThrow({ where: { id: acceptance.id } })).readAt !== null, "Read state persists");
@@ -55,11 +68,9 @@ try {
   await call("/api/notifications", 401, null, "PATCH", { all: true });
   await call(`/api/applications/${rejected.id}`, 200, r, "PATCH", { status: "REJECTED" });
   check((await (await call("/api/notifications", 200, b)).json()).some(n => n.message.includes("refusée")), "Refusal notified");
-  await call(`/api/missions/${m.id}`, 200, r, "PATCH", { title: `${prefix}Modifiée` });
-  check((await (await call("/api/notifications", 200, a)).json()).some(n => n.message.includes("modifiée")), "Mission edits notified");
   const count = await db.notification.count({ where: { userId: a.id } });
-  await call(`/api/missions/${m.id}`, 200, r, "PATCH", { title: `${prefix}Modifiée` });
-  check(await db.notification.count({ where: { userId: a.id } }) === count, "No notification for unchanged mission");
+  await call(`/api/missions/${m.id}`, 409, r, "PATCH", { title: `${prefix}Modifiée` });
+  check(await db.notification.count({ where: { userId: a.id } }) === count, "Locked mission edit creates no notification");
   check((await (await call(messages(app), 200, a)).json()).messages.length === 0, "Empty conversation");
   for (const [actor, code] of [[null, 401], [other, 404], [b, 404], [pending, 403]]) {
     await call(messages(app), code, actor); await call(messages(app), code, actor, "POST", { body: "Interdit" });
@@ -92,13 +103,18 @@ try {
   await call(reviews(app), 409, a, "POST", review); // Status alone cannot bypass the actual scheduled end.
   // Advance the test fixture's schedule to simulate the passage of time, without changing production clocks.
   await db.mission.update({ where: { id: m.id }, data: { date: new Date("2020-01-15T00:00:00Z") } });
+  await validateAttendance(m);
   for (const bad of [{ rating: 0 }, { rating: 6 }, { rating: 2.5 }, { comment: " " }, { recipientId: other.id }]) await call(reviews(app), 400, a, "POST", { ...review, ...bad });
   const race = await Promise.all([1, 2].map(() => fetch(base + reviews(app), { method: "POST", headers: { Cookie: a.cookie, "Content-Type": "application/json" }, body: JSON.stringify(review) })));
   check(race.filter(r => r.status === 201).length === 1 && race.filter(r => r.status === 409).length === 1, "Concurrent duplicate reviews blocked");
+  check(await db.review.count({ where: { applicationId: app.id, authorId: a.id } }) === 1, "Concurrent review race stores exactly one review");
+  const pendingSummary = await (await call(reviews(app), 200, a)).json();
+  check(pendingSummary.own?.publishedAt === null && pendingSummary.received === null && pendingSummary.average === null && pendingSummary.count === 0 && pendingSummary.canEdit && !pendingSummary.canReview, "First review remains private until reciprocal review");
   await call(reviews(app), 201, r, "POST", { rating: 4, comment: "Travail sérieux" });
   await call(reviews(app), 409, r, "POST", { rating: 4, comment: "Doublon" });
   const summary = await (await call(reviews(app), 200, a)).json();
-  check(summary.average === 5 && summary.count === 1 && summary.reviews.length === 2 && !summary.canReview, "Reciprocal reviews and recorded average");
+  check(summary.average === 5 && summary.count === 1 && summary.own?.publishedAt && summary.received?.publishedAt && !summary.canReview && !summary.canEdit, "Reciprocal reviews publish together and average is recorded");
+  check(await db.review.count({ where: { applicationId: app.id } }) === 2, "Exactly two reciprocal reviews persisted");
   await call(reviews(rejected), 403, b, "POST", review);
   const cancelledMission = await create(r, { title: `${prefix}Annulation`, date: "2037-12-16" });
   const cancelApp = await apply(a, cancelledMission); await accept(r, cancelApp);
@@ -107,7 +123,9 @@ try {
   await call(reviews(cancelApp), 409, a, "POST", review);
   const next = await create(r, { title: `${prefix}Deuxième mission`, date: "2037-12-17" }), nextApp = await apply(a, next); await accept(r, nextApp);
   await finish(r, next); await db.mission.update({ where: { id: next.id }, data: { date: new Date("2020-01-16T00:00:00Z") } });
+  await validateAttendance(next);
   if (process.env.TEST_BROWSER !== "0") {
+    for (let index = 1; index <= 24; index++) await call(messages(app), 201, index % 2 ? a : r, "POST", { body: `Message d’historique ${index}` });
     browser = await openWorkerBrowser(base);
     await browser.cookie(outsider.cookie); await browser.go("/dashboard/travailleur/messages");
     check(await browser.evaluate("document.body.textContent.includes('Aucune conversation')"), "Empty messages UI");
@@ -116,6 +134,13 @@ try {
     await browser.cookie(a.cookie); await browser.go(`/dashboard/travailleur/messages?application=${app.id}`);
     check(await browser.evaluate("document.body.textContent.includes('Rendez-vous à l’accueil.')"), "Reloaded message history UI");
     check(await browser.evaluate("!!document.querySelector('.qj-conversation-search') && !!document.querySelector('.qj-conversation-list a[aria-current=page]') && ![...document.querySelectorAll('button')].some(button=>button.textContent.includes('Actualiser les messages'))"), "Premium conversation list, active thread and automatic refresh UI");
+    await browser.until("(()=>{const history=document.querySelector('.qj-message-history');return history&&history.scrollHeight>history.clientHeight&&history.scrollHeight-history.scrollTop-history.clientHeight<100})()");
+    check(true, "Long conversation opens at the latest message");
+    await browser.evaluate("document.querySelector('.qj-message-history').scrollTop=0");
+    await call(messages(app), 201, r, "POST", { body: "Message reçu pendant la consultation de l’historique" });
+    await browser.until("document.querySelector('.qj-message-history').textContent.includes('Message reçu pendant la consultation de l’historique')");
+    check(await browser.evaluate("document.querySelector('.qj-message-history').scrollTop<50"), "Incoming message does not force scroll while reading older messages");
+    await browser.evaluate("document.querySelector('.qj-message-history').scrollTop=document.querySelector('.qj-message-history').scrollHeight");
     await browser.evaluate("document.querySelector('.qj-message-form textarea').focus()");
     await browser.cdp("Input.insertText", { text: "Ligne 1" });
     await browser.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", modifiers: 8, windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
@@ -161,10 +186,10 @@ try {
     check(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Responsive worker notification header");
     await browser.go(`/dashboard/travailleur/candidatures/${nextApp.id}`);
     await browser.evaluate("document.querySelector('.qj-review-form [name=rating]').value='3'; document.querySelector('.qj-review-form [name=comment]').value='Bonne expérience'; document.querySelector('.qj-review-form button').click()");
-    await browser.until("document.body.textContent.includes('Votre évaluation enregistrée') && !document.querySelector('.qj-review-form')");
+    await browser.until("document.body.textContent.includes('Bonne expérience') && document.body.textContent.includes('En attente de publication') && [...document.querySelectorAll('.qj-review-form button')].some(button=>button.textContent.includes('Modifier mon évaluation'))");
     await browser.cookie(r.cookie); await browser.go(`/recruteur/candidatures/${nextApp.id}`);
     await browser.evaluate("document.querySelector('.qj-review-form [name=rating]').value='2'; document.querySelector('.qj-review-form [name=comment]').value='Axes de progrès'; document.querySelector('.qj-review-form button').click()");
-    await browser.until("document.body.textContent.includes('Votre évaluation enregistrée') && !document.querySelector('.qj-review-form')");
+    await browser.until("document.body.textContent.includes('Axes de progrès') && document.body.textContent.includes('Publié') && !document.querySelector('.qj-review-form')");
     check(browser.errors.length === 0, "No browser exceptions");
   } else {
     await call(reviews(nextApp), 201, a, "POST", { rating: 3, comment: "Bonne expérience" });
@@ -175,9 +200,15 @@ try {
   console.log(`${checks} contrôles communication réussis : notifications, messagerie, évaluations, permissions, doublons${browser ? ', navigateur et responsive' : ''}.`);
 } finally {
   if (browser) await browser.close();
-  const ids = users.map(u => u.id);
-  await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
-  await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
-  await db.user.deleteMany({ where: { id: { in: ids } } });
+  if (process.env.QUICKJOB_ISOLATED_TEST_DB !== "1") {
+    const ids = users.map(u => u.id);
+    const engagements = await db.engagement.findMany({ where: { application: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } }, select: { id: true } });
+    const engagementIds = engagements.map(item => item.id);
+    await db.engagementContract.deleteMany({ where: { engagementId: { in: engagementIds } } });
+    await db.engagement.deleteMany({ where: { id: { in: engagementIds } } });
+    await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
+    await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+  }
   await db.$disconnect();
 }

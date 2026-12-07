@@ -1,12 +1,13 @@
 import prisma from "@/lib/prisma";
+import Image from "next/image";
 import { Panel } from "@/components/recruiter/ui";
 import AcceptContract from "./AcceptContract";
 import ContractDialog from "./ContractDialog";
 import EngagementActions from "./EngagementActions";
 import StripeCheckout from "./StripeCheckout";
 import RefundForm from "./RefundForm";
-import { stripeTestAmount } from "@/lib/stripe-test";
-import { canCheckIn, canCheckOut, hasValidatedCheckOut } from "@/lib/engagement-attendance";
+import { formatDinars } from "@/lib/financial-amounts";
+import { canCheckIn, canCheckOut, canReportCheckOutProblem, hasValidatedCheckOut } from "@/lib/engagement-attendance";
 
 const engagementLabels: Record<string, string> = {
   AWAITING_CONTRACTS: "Contrats en attente", CONFIRMED: "Confirmé", CANCELLED: "Annulé",
@@ -17,8 +18,9 @@ const activeMissionStatuses = ["PUBLISHED", "FULL", "CLOSED", "IN_PROGRESS"];
 const partyLabels: Record<string, string> = { RECRUTEUR: "Recruteur", TRAVAILLEUR: "Travailleur" };
 const acceptedDate = (date: Date) => date.toLocaleString("fr-TN", { timeZone: "Africa/Tunis" });
 
-function signatureLabel(acceptedAt: Date | null, engagementStatus: string, signable: boolean) {
-  if (acceptedAt) return "Accepté";
+function signatureLabel(acceptedAt: Date | null, engagementStatus: string, signable: boolean, mode?: string, signed?: boolean) {
+  if (signed) return "Signé";
+  if (acceptedAt && mode === "LEGACY_ACCEPTED") return "Accepté historiquement";
   if (engagementStatus === "CANCELLED") return "Annulé";
   return signable ? "À accepter" : "Expiré";
 }
@@ -29,13 +31,13 @@ export default async function ContractList({ userId, role }: { userId: number; r
       party: role,
       engagement: { application: role === "RECRUTEUR" ? { mission: { recruiterId: userId } } : { workerId: userId } },
     },
-    include: { engagement: { include: {
+    include: { signature: true, auditEvents: { orderBy: { occurredAt: "asc" } }, engagement: { include: {
       application: { select: {
         status: true,
         worker: { select: { firstName: true, name: true } },
         mission: { select: { status: true, title: true, recruiter: { select: { firstName: true, name: true } } } },
       } },
-      contracts: { select: { party: true, acceptedAt: true } },
+      contracts: { select: { party: true, acceptedAt: true, contractMode: true, signature: { select: { signedAt: true } } } },
       payment: { include: { payout: true, refund: true } }, disputes: { orderBy: { id: "desc" } },
     } } },
     orderBy: { engagementId: "desc" },
@@ -57,8 +59,9 @@ export default async function ContractList({ userId, role }: { userId: number; r
         const { recruiter } = mission;
         const missionLabel = contract.content.split("\n\n")[3] || mission.title;
         const signable = acceptsSignatures(engagement);
-        const status = signatureLabel(contract.acceptedAt, engagement.status, signable);
+        const status = signatureLabel(contract.acceptedAt, engagement.status, signable, contract.contractMode, !!contract.signature);
         const openDispute = engagement.disputes.some(dispute => !dispute.resolvedAt);
+        const currentDispute = engagement.disputes.find(dispute => !dispute.resolvedAt);
         const attendanceAllowed = role === "RECRUTEUR" && !!engagement.confirmedAt && !openDispute && engagement.application.status === "ACCEPTED" &&
           activeMissionStatuses.includes(mission.status);
         const checkOut = attendanceAllowed && canCheckOut(engagement);
@@ -84,6 +87,7 @@ export default async function ContractList({ userId, role }: { userId: number; r
           </div>)}
           {attendanceAllowed && canCheckIn(engagement) && <EngagementActions key="check-in" id={engagement.id} action="check-in" />}
           {checkOut && <EngagementActions key="check-out" id={engagement.id} action="check-out" />}
+          {role === "TRAVAILLEUR" && !openDispute && canReportCheckOutProblem(engagement, now) && <EngagementActions id={engagement.id} action="report-check-out-problem" mission={mission.title} />}
           {role === "RECRUTEUR" && (contract.engagement.status === "AWAITING_CONTRACTS" ||
             (contract.engagement.status === "CONFIRMED" && contract.engagement.startAt > now)) &&
             <EngagementActions id={contract.engagement.id} action="cancel" />}
@@ -92,9 +96,9 @@ export default async function ContractList({ userId, role }: { userId: number; r
             (engagement.checkedInAt || engagement.startAt <= now) &&
             <EngagementActions id={contract.engagement.id} action="dispute" />}
           {role === "ADMIN" && contract.party === "RECRUTEUR" && contract.engagement.status === "DISPUTED" &&
-            <EngagementActions id={contract.engagement.id} action="resolve" />}
+            <EngagementActions id={contract.engagement.id} action="resolve" lateCheckOut={currentDispute?.reason.startsWith("Demande de Check-out tardif\n\n")} />}
           {role === "RECRUTEUR" && payable &&
-            <StripeCheckout id={contract.engagement.id} amount={new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(stripeTestAmount(contract.engagement.totalMillimes) / 100)} />}
+            <StripeCheckout id={contract.engagement.id} amount={formatDinars(contract.engagement.totalMillimes)} />}
           {role === "RECRUTEUR" && payable && engagement.payment?.status === "FAILED" && <p className="mt-3 text-sm">Paiement refusé. Vous pouvez réessayer.</p>}
           {role !== "TRAVAILLEUR" && contract.engagement.payment && ["SUCCEEDED", "REFUNDED"].includes(contract.engagement.payment.status) &&
             <a className="rq-button mt-3" href={`/api/finance/receipts/${contract.engagement.payment.id}`}>Télécharger le justificatif de test</a>}
@@ -112,7 +116,10 @@ export default async function ContractList({ userId, role }: { userId: number; r
         if (role === "ADMIN") return <details className="rounded-xl border border-violet-100 p-4" key={contract.reference}>
           <summary className="cursor-pointer">{summary}</summary>
           <div className="my-4">{content}</div>
-          {contract.acceptedAt && <p className="mb-3 text-sm">Accepté le {acceptedDate(contract.acceptedAt)} (Tunis)</p>}
+          {contract.acceptedAt && <p className="mb-3 text-sm">{contract.signature ? "Signé" : "Accepté historiquement"} le {acceptedDate(contract.acceptedAt)} (Tunis)</p>}
+          {contract.signature && <Image unoptimized width={260} height={110} className="qf-saved-signature" src={`/api/finance/contracts/${contract.reference}?artifact=signature`} alt="Signature enregistrée" />}
+          <p className="mt-3 text-sm">Intégrité · {contract.contentHash || "empreinte absente"}</p>
+          {contract.auditEvents.length > 0 && <details className="mt-3"><summary>Journal d’audit ({contract.auditEvents.length})</summary><ul className="mt-2 space-y-1 text-sm">{contract.auditEvents.map(event => <li key={event.id}>{event.eventType} · {acceptedDate(event.occurredAt)}</li>)}</ul></details>}
           <div className="flex flex-wrap gap-2">{actions}</div>
           {engagementActions}
         </details>;
@@ -129,7 +136,7 @@ export default async function ContractList({ userId, role }: { userId: number; r
                     return <div key={signature.party}>
                       <dt className="font-medium">{partyLabels[signature.party]} · {[party.firstName, party.name].filter(Boolean).join(" ")}</dt>
                       <dd>{signature.acceptedAt
-                        ? `Accepté le ${acceptedDate(signature.acceptedAt)} (Tunis)`
+                        ? `${signature.signature ? "Signé" : "Accepté historiquement"} le ${acceptedDate(signature.acceptedAt)} (Tunis)`
                         : signatureLabel(null, engagement.status, signable)}</dd>
                     </div>;
                   })}

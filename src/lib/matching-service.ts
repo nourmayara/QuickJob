@@ -1,238 +1,85 @@
 import "server-only";
+import { cache } from "react";
 import prisma from "./prisma";
-import { localParts, missionInterval } from "./schedule-time";
-import { createSkillExtractor } from "./skill-extraction";
-import { DEFAULT_MATCHING_WEIGHTS, scoreMatch, type MatchingWeights } from "./matching-score";
-import { publishedMissionWhere, workerMissionInclude, type WorkerMission } from "./worker-data";
-import type { MatchResult } from "./matching-score";
+import { missionInterval } from "./schedule-time";
+import { matchCandidates, matchMissions, matchReplacements, logMlFailure, MlServiceError } from "./ml-service-client";
+import type { MlMatchingResponse, MlMission, MlWorker } from "./ml-service-types";
+import { upcomingPublishedMissionWhere, workerMissionInclude, type WorkerMission } from "./worker-data";
+import { expirePendingApplications } from "./application-expiration";
 
-const extractor = createSkillExtractor();
+const workerInclude = { workerSkills: { select: { skill: { select: { key: true, name: true } } } }, categoryPreferences: { select: { category: true } }, workExperiences: { select: { title: true, category: true, description: true } }, availabilities: { select: { startAt: true, endAt: true, kind: true } } } as const;
+const missionInclude = { requiredSkills: { select: { required: true, skill: { select: { key: true, name: true } } } }, _count: { select: { applications: { where: { status: "ACCEPTED" } } } } } as const;
+type WorkerData = Awaited<ReturnType<typeof getWorkerMatchingProfile>>;
+type Engagement = { workerId: number; status: string; startAt: Date; endAt: Date };
 
-function monthsBetween(start: Date, end: Date) {
-  return Math.max(0, Math.round((end.getTime() - start.getTime()) / 2_629_746_000));
+export type SemanticMatch = { score: number; scoreSemantics: string; commonSkills: string[]; missingSkills: string[]; availabilityCompatible: boolean; relevantExperiences: { title: string; category: string }[]; facts: string[]; geography: { workerCity: string | null; missionCity: string | null; distance: null } };
+export type MlAvailability = "ready" | "loading" | "unavailable" | "disabled";
+export type RecommendationList<T> = T[] & { mlUnavailable?: boolean; mlStatus?: MlAvailability; excluded?: ReplacementExclusion[] };
+export type RecommendationMap = Map<number, ApplicantRecommendation[]> & { mlUnavailable?: boolean; mlStatus?: MlAvailability };
+const failureStatus = (error: unknown): MlAvailability => error instanceof MlServiceError && error.kind === "configuration" ? "disabled" : error instanceof MlServiceError && error.kind === "loading" ? "loading" : "unavailable";
+export const getWorkerMatchingProfile = cache((workerId: number) => prisma.user.findFirstOrThrow({ where: { id: workerId, role: "TRAVAILLEUR", suspended: false }, include: workerInclude }));
+function upcomingPublishedWhere(now = new Date()) { return upcomingPublishedMissionWhere(now); }
+
+function names(value: string | null | undefined) { return (value || "").split(/[,;\n•]+/).map(item => item.trim()).filter(Boolean).slice(0, 100); }
+function mlWorker(worker: WorkerData, engagements: Engagement[] = [], optInOverride = false): MlWorker {
+  const structuredExperiences = worker.workExperiences.map(item => ({ title: item.title, category: item.category || "", description: item.description || "" }));
+  return { id: String(worker.id), city: worker.city || "", suspended: worker.suspended, recommendation_opt_in: worker.recommendationOptIn || optInOverride,
+    skills: worker.workerSkills.length ? worker.workerSkills.map(item => item.skill.name) : names(worker.skills), skill_ids: worker.workerSkills.map(item => item.skill.key), preferences: worker.categoryPreferences.map(item => item.category),
+    experiences: structuredExperiences.length ? structuredExperiences : worker.experience?.trim() ? [{ title: "Expérience déclarée", category: "", description: worker.experience.slice(0, 4000) }] : [],
+    availabilities: worker.availabilities.filter(item => ["AVAILABLE", "UNAVAILABLE"].includes(item.kind)).map(item => ({ start_at: item.startAt.toISOString(), end_at: item.endAt.toISOString(), kind: item.kind as "AVAILABLE" | "UNAVAILABLE" })),
+    engagements: engagements.map(item => ({ start_at: item.startAt.toISOString(), end_at: item.endAt.toISOString(), status: item.status })) };
+}
+function mlMission(mission: { id: number; title: string; description: string; status: string; category: string | null; city: string | null; skills: string | null; date: Date | null; startTime: string | null; endTime: string | null; capacity: number; requiredSkills: { required: boolean; skill: { key: string; name: string } }[]; _count: { applications: number } }): MlMission | null {
+  const interval = missionInterval(mission); if (!interval) return null;
+  return { id: String(mission.id), title: mission.title, description: mission.description, status: mission.status === "PUBLISHED" ? "PUBLISHED" : "CLOSED", category: mission.category || "", city: mission.city || "", start_at: interval.startAt.toISOString(), end_at: interval.endAt.toISOString(), capacity: mission.capacity, accepted_count: mission._count.applications, required_skills: mission.requiredSkills.length ? mission.requiredSkills.filter(item => item.required).map(item => item.skill.name) : names(mission.skills), required_skill_ids: mission.requiredSkills.filter(item => item.required).map(item => item.skill.key), optional_skills: mission.requiredSkills.filter(item => !item.required).map(item => item.skill.name), optional_skill_ids: mission.requiredSkills.filter(item => !item.required).map(item => item.skill.key) };
+}
+function semanticMatch(item: MlMatchingResponse["results"][number]): SemanticMatch { const e = item.explanation; return { score: item.similarity_score, scoreSemantics: e.score_semantics, commonSkills: e.common_skills, missingSkills: e.missing_required_skills, availabilityCompatible: e.availability_compatible, relevantExperiences: e.relevant_experiences, facts: e.facts, geography: { workerCity: e.geography.worker_city, missionCity: e.geography.mission_city, distance: null } }; }
+async function activeEngagements(workerIds: number[]): Promise<Engagement[]> { if (!workerIds.length) return []; const rows = await prisma.engagement.findMany({ where: { application: { workerId: { in: workerIds } }, status: { notIn: ["CANCELLED", "COMPLETED"] } }, select: { status: true, startAt: true, endAt: true, application: { select: { workerId: true } } } }); return rows.map(row => ({ workerId: row.application.workerId, status: row.status, startAt: row.startAt, endAt: row.endAt })); }
+
+export type RecommendedWorkerMission = WorkerMission & { match: SemanticMatch };
+export async function recommendMissionsForWorker(workerId: number, limit = 20): Promise<RecommendationList<RecommendedWorkerMission>> {
+  const worker = await getWorkerMatchingProfile(workerId); if (!worker.recommendationOptIn) return [];
+  const missions = await prisma.mission.findMany({ where: { ...upcomingPublishedWhere(), applications: { none: { workerId } } }, include: { ...missionInclude, ...workerMissionInclude(workerId) }, orderBy: [{ date: "asc" }, { createdAt: "desc" }], take: 100 });
+  const inputs = missions.map(mission => ({ mission, input: mlMission(mission) })).filter((item): item is { mission: typeof missions[number]; input: MlMission } => Boolean(item.input)); if (!inputs.length) return [];
+  try { const response = await matchMissions(mlWorker(worker, await activeEngagements([workerId])), inputs.map(item => item.input), limit); const byId = new Map(inputs.map(item => [String(item.mission.id), item.mission])); return response.results.flatMap(item => { const mission = byId.get(item.item_id); return mission ? [{ ...mission, match: semanticMatch(item) }] : []; }); }
+  catch (error) { logMlFailure("recommend-missions", error); return Object.assign([], { mlUnavailable: true, mlStatus: failureStatus(error) }); }
 }
 
-function experienceMonths(experiences: { startedAt: Date; endedAt: Date | null }[]) {
-  if (!experiences.length) return null;
-  const ranges = experiences
-    .map(item => ({ start: item.startedAt, end: item.endedAt ?? new Date() }))
-    .sort((a, b) => a.start.getTime() - b.start.getTime());
-  const merged: typeof ranges = [];
-  for (const range of ranges) {
-    const previous = merged.at(-1);
-    if (previous && range.start <= previous.end) {
-      if (range.end > previous.end) previous.end = range.end;
-    } else merged.push({ ...range });
-  }
-  return merged.reduce((total, item) => total + monthsBetween(item.start, item.end), 0);
+export async function recommendWorkersForMission(recruiterId: number, missionId: number, limit = 20) {
+  const mission = await prisma.mission.findFirst({ where: { id: missionId, recruiterId }, include: missionInclude }); const missionInput = mission && mlMission(mission); if (!mission || !missionInput) return mission ? [] : null;
+  if (new Date(missionInput.start_at) <= new Date()) return [];
+  const workers = await prisma.user.findMany({ where: { role: "TRAVAILLEUR", suspended: false, recommendationOptIn: true, applications: { none: { missionId } } }, include: workerInclude, take: 100 }); const engagements = await activeEngagements(workers.map(worker => worker.id));
+  try { const response = await matchCandidates(missionInput, workers.map(worker => mlWorker(worker, engagements.filter(item => item.workerId === worker.id))), limit); const byId = new Map(workers.map(worker => [String(worker.id), worker])); return response.results.flatMap(item => { const worker = byId.get(item.item_id); return worker ? [{ worker: { id: worker.id, firstName: worker.firstName, name: worker.name, city: worker.city, avatarUrl: worker.avatarUrl }, match: semanticMatch(item) }] : []; }); }
+  catch (error) { logMlFailure("recommend-workers", error); return Object.assign([], { mlUnavailable: true, mlStatus: failureStatus(error) }); }
 }
 
-function declaredExperienceMonths(text: string | null) {
-  if (!text) return null;
-  const normalized = text.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr");
-  const durations = [
-    ...[...normalized.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:an|ans|annee|annees)\b/g)].map(match => Number(match[1].replace(",", ".")) * 12),
-    ...[...normalized.matchAll(/(\d+)\s*mois\b/g)].map(match => Number(match[1])),
-  ].filter(Number.isFinite);
-  return durations.length ? Math.round(Math.max(...durations)) : null;
+export type ApplicantRecommendation = { applicationId: number; match: SemanticMatch; strengths: string[]; missingSkills: string[]; excludedReasons?: string[] };
+export type ReplacementRecommendation = { worker: { id: number; firstName: string; name: string; city: string | null; skills: string | null }; applicationId: number | null; existingApplication: boolean; match: SemanticMatch; strengths: string[] };
+export type ReplacementExclusion = { worker: ReplacementRecommendation["worker"]; reasons: string[]; commonSkills: string[]; missingSkills: string[] };
+export async function recommendApplicantsForMission(recruiterId: number, missionId: number, applicationIds?: number[]) { const result = await recommendApplicantsForMissions(recruiterId, [{ missionId, applicationIds }]); return result.get(missionId) ?? null; }
+export async function recommendApplicantsForMissions(recruiterId: number, requests: { missionId: number; applicationIds?: number[] }[]): Promise<RecommendationMap> {
+  await expirePendingApplications();
+  const missionIds = [...new Set(requests.map(item => item.missionId))], requestedIds = requests.flatMap(item => item.applicationIds ?? []);
+  const [missions, applications] = await Promise.all([prisma.mission.findMany({ where: { id: { in: missionIds }, recruiterId }, include: missionInclude }), prisma.application.findMany({ where: { missionId: { in: missionIds }, status: "PENDING", recruitmentOrigin: "CLASSIC", ...(requestedIds.length ? { id: { in: requestedIds } } : {}) }, select: { id: true, missionId: true, worker: { include: workerInclude } } })]);
+  const grouped = Object.assign(new Map<number, ApplicantRecommendation[]>(missions.map(mission => [mission.id, []])), { mlUnavailable: false, mlStatus: "ready" as MlAvailability }) as RecommendationMap; const engagements = await activeEngagements(applications.map(item => item.worker.id));
+  for (const mission of missions) { const missionInput = mlMission(mission); if (!missionInput) continue; const rows = applications.filter(item => item.missionId === mission.id);
+    if (!rows.length) continue;
+    if (new Date(missionInput.start_at) <= new Date()) continue;
+    try { const response = await matchCandidates(missionInput, rows.map(row => mlWorker(row.worker, engagements.filter(item => item.workerId === row.worker.id), true)), Math.min(rows.length || 1, 20)); const byWorker = new Map(rows.map(row => [String(row.worker.id), row]));
+      for (const item of response.results) { const row = byWorker.get(item.item_id); if (row) grouped.get(mission.id)?.push({ applicationId: row.id, match: semanticMatch(item), strengths: item.explanation.common_skills, missingSkills: item.explanation.missing_required_skills }); }
+      for (const item of response.excluded) { const row = byWorker.get(item.item_id); if (row) { const workerSkills = new Map(row.worker.workerSkills.map(entry => [entry.skill.key, entry.skill.name])); const required = mission.requiredSkills.filter(entry => entry.required); const commonSkills = required.filter(entry => workerSkills.has(entry.skill.key)).map(entry => entry.skill.name); const missingSkills = required.filter(entry => !workerSkills.has(entry.skill.key)).map(entry => entry.skill.name); grouped.get(mission.id)?.push({ applicationId: row.id, match: { score: -1, scoreSemantics: "excluded by eligibility", commonSkills, missingSkills, availabilityCompatible: !item.reasons.some(reason => ["declared_unavailable", "engagement_schedule_conflict"].includes(reason)), relevantExperiences: [], facts: commonSkills.length ? [`${commonSkills.length} compétence(s) obligatoire(s) correspondent.`] : [], geography: { workerCity: row.worker.city, missionCity: mission.city, distance: null } }, strengths: commonSkills, missingSkills, excludedReasons: item.reasons }); } }
+      grouped.get(mission.id)?.sort((a, b) => b.match.score - a.match.score);
+    } catch (error) { grouped.mlUnavailable = true; grouped.mlStatus = failureStatus(error); logMlFailure("rank-candidates", error); }
+  } return grouped;
 }
 
-async function legacySkillKeys(text: string | null) {
-  return text ? (await extractor.extract(text)).map(skill => skill.key) : [];
-}
-
-function matchInput(worker: {
-  city: string | null;
-  skills: string | null;
-  experience: string | null;
-  workerSkills: { skill: { key: string } }[];
-  categoryPreferences: { category: string }[];
-  workExperiences: { startedAt: Date; endedAt: Date | null }[];
-  availabilities: { startAt: Date; endAt: Date; kind: string }[];
-}, mission: {
-  city: string | null;
-  category: string | null;
-  skills: string | null;
-  requiredSkills: { skill: { key: string } }[];
-  requiredExperienceMonths: number | null;
-  date: Date | null;
-  startTime: string | null;
-  endTime: string | null;
-}) {
-  const interval = missionInterval(mission);
-  return Promise.all([
-    worker.workerSkills.length ? Promise.resolve(worker.workerSkills.map(item => item.skill.key)) : legacySkillKeys(worker.skills),
-    mission.requiredSkills.length ? Promise.resolve(mission.requiredSkills.map(item => item.skill.key)) : legacySkillKeys(mission.skills),
-  ]).then(([workerSkills, requiredSkills]) => ({
-    worker: {
-      city: worker.city,
-      skillKeys: workerSkills,
-      preferredCategories: worker.categoryPreferences.map(item => item.category),
-      experienceMonths: experienceMonths(worker.workExperiences) ?? declaredExperienceMonths(worker.experience),
-      availabilities: worker.availabilities,
-    },
-    mission: {
-      city: mission.city,
-      category: mission.category,
-      requiredSkillKeys: requiredSkills,
-      requiredExperienceMonths: mission.requiredExperienceMonths,
-      startAt: interval?.startAt,
-      endAt: interval?.endAt,
-    },
-  }));
-}
-
-const workerInclude = {
-  workerSkills: { select: { skill: { select: { key: true } } } },
-  categoryPreferences: { select: { category: true } },
-  workExperiences: { select: { startedAt: true, endedAt: true } },
-  availabilities: { select: { startAt: true, endAt: true, kind: true } },
-} as const;
-
-const missionInclude = {
-  requiredSkills: { select: { required: true, skill: { select: { key: true, name: true } } } },
-} as const;
-
-export type RecommendedWorkerMission = WorkerMission & { match: MatchResult };
-export const WORKER_RECOMMENDATION_WEIGHTS: MatchingWeights = { skills: 0.4, category: 0, location: 0.2, availability: 0.25, experience: 0.15 };
-
-function upcomingPublishedWhere(now = new Date()) {
-  const { date, time } = localParts(now);
-  const today = new Date(`${date}T00:00:00Z`);
-  return {
-    AND: [publishedMissionWhere, { date: { not: null }, startTime: { not: null }, endTime: { not: null } }],
-    OR: [{ date: { gt: today } }, { date: today, startTime: { gte: time } }],
-  };
-}
-
-export async function recommendMissionsForWorker(workerId: number, limit = 20, weights: MatchingWeights = { ...WORKER_RECOMMENDATION_WEIGHTS }) {
-  const worker = await prisma.user.findFirstOrThrow({ where: { id: workerId, role: "TRAVAILLEUR", suspended: false }, include: workerInclude });
-  const missions = await prisma.mission.findMany({
-    where: { ...upcomingPublishedWhere(), applications: { none: { workerId } } },
-    include: { ...missionInclude, ...workerMissionInclude(workerId) },
-    orderBy: [{ date: "asc" }, { createdAt: "desc" }],
-  });
-  const workerSkillKeys = new Set((worker.workerSkills.length ? worker.workerSkills.map(item => item.skill.key) : await legacySkillKeys(worker.skills)));
-  const months = experienceMonths(worker.workExperiences) ?? declaredExperienceMonths(worker.experience);
-  const accessible = missions.filter(mission => {
-    if (mission._count.applications >= mission.capacity) return false;
-    const interval = missionInterval(mission);
-    if (!interval || worker.availabilities.some(slot => slot.kind === "UNAVAILABLE" && slot.startAt < interval.endAt && slot.endAt > interval.startAt)) return false;
-    const mandatorySkills = mission.requiredSkills.filter(item => item.required).map(item => item.skill.key);
-    if (mandatorySkills.some(key => !workerSkillKeys.has(key))) return false;
-    if (mission.requiredExperienceMonths && (months === null || months < mission.requiredExperienceMonths)) return false;
-    return true;
-  });
-  const recommendations: RecommendedWorkerMission[] = await Promise.all(accessible.map(async mission => ({
-    ...mission,
-    match: scoreMatch(await matchInput(worker, mission), weights),
-  })));
-  return recommendations.sort((a, b) => b.match.score - a.match.score || a.id - b.id).slice(0, Math.min(Math.max(limit, 1), 50));
-}
-
-export async function recommendWorkersForMission(recruiterId: number, missionId: number, limit = 20, weights: MatchingWeights = { ...DEFAULT_MATCHING_WEIGHTS }) {
-  const mission = await prisma.mission.findFirst({ where: { id: missionId, recruiterId }, include: missionInclude });
-  if (!mission) return null;
-  const workers = await prisma.user.findMany({
-    where: { role: "TRAVAILLEUR", suspended: false, recommendationOptIn: true, applications: { none: { missionId } } },
-    include: workerInclude,
-  });
-  const recommendations = await Promise.all(workers.map(async worker => ({
-    // Deliberately excludes email, phone, address, bio and free-form experience.
-    worker: { id: worker.id, firstName: worker.firstName, name: worker.name, city: worker.city, avatarUrl: worker.avatarUrl },
-    match: scoreMatch(await matchInput(worker, mission), weights),
-  })));
-  return recommendations.sort((a, b) => b.match.score - a.match.score || a.worker.id - b.worker.id).slice(0, Math.min(Math.max(limit, 1), 50));
-}
-
-export type ApplicantRecommendation = {
-  applicationId: number;
-  match: MatchResult;
-  strengths: string[];
-  missingSkills: string[];
-};
-
-export async function recommendApplicantsForMission(recruiterId: number, missionId: number, applicationIds?: number[]): Promise<ApplicantRecommendation[] | null> {
-  const recommendations = await recommendApplicantsForMissions(recruiterId, [{ missionId, applicationIds }]);
-  return recommendations.get(missionId) ?? null;
-}
-
-export async function recommendApplicantsForMissions(
-  recruiterId: number,
-  requests: { missionId: number; applicationIds?: number[] }[],
-): Promise<Map<number, ApplicantRecommendation[]>> {
-  if (!requests.length) return new Map();
-  const missionIds = [...new Set(requests.map(request => request.missionId))];
-  const requestedIds = requests.flatMap(request => request.applicationIds ?? []);
-  const [missions, applications] = await Promise.all([
-    prisma.mission.findMany({ where: { id: { in: missionIds }, recruiterId }, include: missionInclude }),
-    prisma.application.findMany({
-      where: {
-        missionId: { in: missionIds },
-        ...(requestedIds.length ? { id: { in: requestedIds } } : {}),
-      },
-      select: { id: true, missionId: true, worker: { include: workerInclude } },
-    }),
-  ]);
-  const missionById = new Map(missions.map(mission => [mission.id, mission]));
-  const grouped = new Map<number, ApplicantRecommendation[]>(missions.map(mission => [mission.id, []]));
-  const recommendations = await Promise.all(applications.map(async application => {
-    const mission = missionById.get(application.missionId);
-    if (!mission) return null;
-    const workerKeys = new Set(application.worker.workerSkills.length
-      ? application.worker.workerSkills.map(item => item.skill.key)
-      : await legacySkillKeys(application.worker.skills));
-    const required = mission.requiredSkills.length
-      ? mission.requiredSkills.map(item => ({ key: item.skill.key, name: item.skill.name }))
-      : (await legacySkillKeys(mission.skills)).map(key => ({ key, name: key }));
-    const match = scoreMatch(await matchInput(application.worker, mission), WORKER_RECOMMENDATION_WEIGHTS);
-    return {
-      missionId: application.missionId,
-      applicationId: application.id,
-      match,
-      strengths: Object.values(match.criteria).filter(item => item.score > 0).sort((a, b) => b.points - a.points).map(item => item.explanation),
-      missingSkills: required.filter(skill => !workerKeys.has(skill.key)).map(skill => skill.name),
-    };
-  }));
-  for (const recommendation of recommendations) {
-    if (!recommendation) continue;
-    const { missionId, ...result } = recommendation;
-    grouped.get(missionId)?.push(result);
-  }
-  for (const rows of grouped.values()) rows.sort((a, b) => b.match.score - a.match.score || a.applicationId - b.applicationId);
-  return grouped;
-}
-
-export async function recommendReplacementCandidates(recruiterId: number, cancelledApplicationId: number, limit = 10) {
-  const cancelled = await prisma.application.findFirst({ where: { id: cancelledApplicationId, status: "CANCELLED", cancelledBy: "WORKER", cancelledFromStatus: "ACCEPTED", mission: { recruiterId } }, select: { workerId: true, mission: { include: missionInclude } } });
-  if (!cancelled) return null;
-  const mission = cancelled.mission;
-  const interval = missionInterval(mission);
-  if (!interval || mission.status !== "PUBLISHED") return [];
-  const workers = await prisma.user.findMany({
-    where: { role: "TRAVAILLEUR", suspended: false, id: { not: cancelled.workerId }, OR: [{ recommendationOptIn: true }, { applications: { some: { missionId: mission.id, status: "PENDING" } } }], applications: { none: { missionId: mission.id, status: { in: ["ACCEPTED", "REJECTED", "CANCELLED"] } } } },
-    include: { ...workerInclude, applications: { where: { missionId: mission.id, status: "PENDING" }, select: { id: true, status: true } } },
-  });
-  const confirmed = await prisma.application.findMany({ where: { workerId: { in: workers.map(worker => worker.id) }, status: "ACCEPTED", mission: { id: { not: mission.id }, status: { in: ["PUBLISHED", "FULL", "CLOSED", "IN_PROGRESS"] } } }, select: { workerId: true, mission: { select: { date: true, startTime: true, endTime: true } } } });
-  const conflictingWorkers = new Set(confirmed.filter(item => { const other = missionInterval(item.mission); return other && other.startAt < interval.endAt && other.endAt > interval.startAt; }).map(item => item.workerId));
-  const candidates = [];
-  for (const worker of workers) {
-    if (conflictingWorkers.has(worker.id)) continue;
-    if (worker.availabilities.some(slot => slot.kind === "UNAVAILABLE" && slot.startAt < interval.endAt && slot.endAt > interval.startAt)) continue;
-    const input = await matchInput(worker, mission);
-    const workerKeys = new Set(input.worker.skillKeys);
-    const mandatory = mission.requiredSkills.filter(item => item.required);
-    if (mandatory.some(item => !workerKeys.has(item.skill.key))) continue;
-    if (mission.requiredExperienceMonths && (input.worker.experienceMonths === null || input.worker.experienceMonths === undefined || input.worker.experienceMonths < mission.requiredExperienceMonths)) continue;
-    const match = scoreMatch(input, WORKER_RECOMMENDATION_WEIGHTS);
-    const existing = worker.applications[0];
-    candidates.push({
-      worker: { id: worker.id, firstName: worker.firstName, name: worker.name, city: worker.city, skills: worker.workerSkills.map(item => item.skill.key).join(", ") || worker.skills },
-      applicationId: existing?.id ?? null,
-      existingApplication: Boolean(existing),
-      match,
-      strengths: Object.values(match.criteria).filter(item => item.weight > 0 && item.score > 0).sort((a, b) => b.points - a.points).map(item => item.explanation),
-    });
-  }
-  return candidates.sort((a, b) => Number(b.existingApplication) - Number(a.existingApplication) || b.match.score - a.match.score || a.worker.id - b.worker.id).slice(0, Math.min(Math.max(limit, 1), 20));
+export async function recommendReplacementCandidates(recruiterId: number, cancelledApplicationId: number, limit = 10): Promise<RecommendationList<ReplacementRecommendation> | null> {
+  await expirePendingApplications();
+  const cancelled = await prisma.application.findFirst({ where: { id: cancelledApplicationId, status: "CANCELLED", cancelledBy: "WORKER", cancelledFromStatus: "ACCEPTED", mission: { recruiterId } }, select: { workerId: true, mission: { include: missionInclude } } }); if (!cancelled) return null;
+  const missionInput = mlMission(cancelled.mission); if (!missionInput) return [];
+  const workers = await prisma.user.findMany({ where: { role: "TRAVAILLEUR", suspended: false, id: { not: cancelled.workerId }, OR: [{ recommendationOptIn: true }, { applications: { some: { missionId: cancelled.mission.id, status: "PENDING", recruitmentOrigin: "CLASSIC" } } }], applications: { none: { missionId: cancelled.mission.id, status: { in: ["ACCEPTED", "REJECTED", "CANCELLED", "EXPIRED"] } } }, replacementOffers: { none: { missionId: cancelled.mission.id, status: "PENDING" } } }, include: { ...workerInclude, applications: { where: { missionId: cancelled.mission.id, status: "PENDING", recruitmentOrigin: "CLASSIC" }, select: { id: true } } }, take: 100 }); const engagements = await activeEngagements(workers.map(worker => worker.id));
+  try { const response = await matchReplacements(missionInput, workers.map(worker => mlWorker(worker, engagements.filter(item => item.workerId === worker.id), worker.applications.length > 0)), String(cancelled.workerId), limit); const byId = new Map(workers.map(worker => [String(worker.id), worker])); const results = response.results.flatMap(item => { const worker = byId.get(item.item_id); if (!worker) return []; const existing = worker.applications[0]; return [{ worker: { id: worker.id, firstName: worker.firstName, name: worker.name, city: worker.city, skills: worker.workerSkills.map(entry => entry.skill.name).join(", ") || worker.skills }, applicationId: existing?.id ?? null, existingApplication: Boolean(existing), match: semanticMatch(item), strengths: item.explanation.facts }]; }) as RecommendationList<ReplacementRecommendation>;
+    results.excluded = response.excluded.flatMap(item => { const worker = byId.get(item.item_id); if (!worker) return []; const required = cancelled.mission.requiredSkills.filter(entry => entry.required); const workerSkillKeys = new Set(worker.workerSkills.map(entry => entry.skill.key)); return [{ worker: { id: worker.id, firstName: worker.firstName, name: worker.name, city: worker.city, skills: worker.workerSkills.map(entry => entry.skill.name).join(", ") || worker.skills }, reasons: item.reasons, commonSkills: required.filter(entry => workerSkillKeys.has(entry.skill.key)).map(entry => entry.skill.name), missingSkills: required.filter(entry => !workerSkillKeys.has(entry.skill.key)).map(entry => entry.skill.name) }]; });
+    return results; }
+  catch (error) { logMlFailure("replacement-candidates", error); return Object.assign([], { mlUnavailable: true, mlStatus: failureStatus(error) }); }
 }

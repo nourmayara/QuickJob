@@ -1,13 +1,13 @@
 import { requirePageRole } from "@/lib/authorization";
-import ContractList from "@/components/finance/ContractList";
 import { PageHeading } from "@/components/recruiter/ui";
-import FinancialOverview from "@/components/finance/FinancialOverview";
+import FinanceWorkspace from "@/components/finance/FinanceWorkspace";
+import DashboardAutoRefresh from "@/components/DashboardAutoRefresh";
 
 export default async function RecruiterFinancePage() {
   const recruiter = await requirePageRole(["RECRUTEUR"]);
-  return <>
-    <PageHeading title="Paiements et contrats" description="Consultez les conditions de vos engagements." />
-    <FinancialOverview role="RECRUTEUR" userId={recruiter.id} />
-    <ContractList role="RECRUTEUR" userId={recruiter.id} />
-  </>;
+  return <div className="qf-page">
+    <DashboardAutoRefresh />
+    <PageHeading title="Paiements et contrats" description="Suivez vos paiements, gérez vos contrats et accompagnez les missions de vos travailleurs." />
+    <FinanceWorkspace role="RECRUTEUR" userId={recruiter.id} />
+  </div>;
 }

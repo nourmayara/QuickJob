@@ -7,6 +7,8 @@ import { missionInterval } from "./schedule-time";
 import { scheduleConflict } from "./schedule-service";
 import { generateEngagement } from "./engagement-contracts";
 import { overduePaymentWhere } from "./financial-overdue";
+import { expirePendingApplications } from "./application-expiration";
+import { appendContractAudit } from "./contract-security";
 
 export class RecruiterError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -35,6 +37,10 @@ export async function updateMission(recruiterId: number, id: number, input: z.in
     if (!locked.count) throw new RecruiterError(404, "Mission introuvable ou non modifiable");
     const mission = await tx.mission.findUniqueOrThrow({ where: { id } });
     const { status, ...details } = input;
+    const acceptedCount = await tx.application.count({ where: { missionId: id, status: "ACCEPTED" } });
+    if (acceptedCount && (input.date !== undefined || input.startTime !== undefined || input.endTime !== undefined)) {
+      throw new RecruiterError(409, "Les horaires sont figés dès qu’un travailleur est accepté");
+    }
     if (mission.status === "DRAFT" && status === "PUBLISHED" && await tx.engagement.count({ where: overduePaymentWhere(recruiterId, new Date()) })) {
       throw new RecruiterError(409, "Réglez vos paiements en retard avant de publier une mission.");
     }
@@ -50,13 +56,15 @@ export async function updateMission(recruiterId: number, id: number, input: z.in
         throw new RecruiterError(409, "Un engagement a commencé. Ouvrez un litige en cas de désaccord.");
       }
       await tx.engagement.updateMany({ where: engagements, data: { status: "CANCELLED" } });
+      const contracts = await tx.engagementContract.findMany({ where: { engagement: engagements }, select: { reference: true, contentHash: true } });
+      for (const contract of contracts) await appendContractAudit(tx, { contractReference: contract.reference, eventType: "CONTRACT_CANCELLED", actorUserId: recruiterId, actorRole: "RECRUTEUR", documentHash: contract.contentHash });
     }
     if (input.category && (input.category !== mission.category || (mission.status === "DRAFT" && status === "PUBLISHED"))) details.category = await requireActiveCategory(tx, input.category);
     if (mission.status === "DRAFT" && status === "PUBLISHED" && !input.category && mission.category) await requireActiveCategory(tx, mission.category);
     if (Object.keys(details).length && !["DRAFT", "PUBLISHED", "FULL"].includes(mission.status)) throw new RecruiterError(409, "Cette mission ne peut plus être modifiée");
     if (status && status !== mission.status && !transitions[mission.status]?.includes(status)) throw new RecruiterError(409, "Changement de statut impossible");
     validateTimes(input.startTime ?? mission.startTime, input.endTime ?? mission.endTime);
-    const count = await tx.application.count({ where: { missionId: id, status: "ACCEPTED" } });
+    const count = acceptedCount;
     const capacity = input.capacity ?? mission.capacity;
     if (capacity < count) throw new RecruiterError(409, "La capacité ne peut pas être inférieure au nombre de travailleurs sélectionnés");
     let nextStatus = status ?? mission.status;
@@ -96,15 +104,18 @@ export async function updateMission(recruiterId: number, id: number, input: z.in
 }
 export async function decideApplication(recruiterId: number, id: number, status: "ACCEPTED" | "REJECTED") {
   return prisma.$transaction(async tx => {
+    await expirePendingApplications(tx);
     // Ownership is checked before returning any worker data.
-    const application = await tx.application.findFirst({ where: { id, mission: { recruiterId } }, select: { missionId: true, workerId: true } });
+    const application = await tx.application.findFirst({ where: { id, mission: { recruiterId } }, select: { missionId: true, workerId: true, status: true } });
     if (!application) throw new RecruiterError(404, "Candidature introuvable");
+    if (application.status === "EXPIRED") throw new RecruiterError(409, "Cette candidature a expiré avec la fin de la mission");
     const locked = await tx.mission.updateMany({ where: { id: application.missionId, recruiterId, status: { in: ["PUBLISHED", "FULL", "CLOSED"] } }, data: { recruiterId } });
     if (!locked.count) throw new RecruiterError(409, "Cette mission ne permet plus de traiter les candidatures");
     const mission = await tx.mission.findUniqueOrThrow({ where: { id: application.missionId } });
     if (status === "ACCEPTED") {
       const range = missionInterval(mission);
       if (!range) throw new RecruiterError(409, "Renseignez la date et les horaires de la mission avant de confirmer une candidature");
+      if (range.startAt <= new Date()) throw new RecruiterError(409, "La mission a déjà commencé");
       const conflict = await scheduleConflict(tx, application.workerId, range, mission.id);
       if (conflict) throw new RecruiterError(409, conflict);
       const count = await tx.application.count({ where: { missionId: mission.id, status: "ACCEPTED" } });

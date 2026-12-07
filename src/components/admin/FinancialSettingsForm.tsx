@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { calculateEngagementAmounts, formatDinars, parseCommissionBps } from "@/lib/financial-amounts";
+import QuickJobDialog from "@/components/ui/QuickJobDialog";
 
 type Settings = { commissionBps: number; paymentHours: number; revision: number };
 
@@ -16,7 +17,7 @@ export default function FinancialSettingsForm({ settings }: { settings: Settings
 
 function SettingsEditor({ settings, onSaved }: { settings: Settings; onSaved: (saved: boolean) => void }) {
   const router = useRouter();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [rate, setRate] = useState(String(settings.commissionBps / 100));
   const [paymentHours, setPaymentHours] = useState(settings.paymentHours);
   const [pending, setPending] = useState(false);
@@ -28,12 +29,12 @@ function SettingsEditor({ settings, onSaved }: { settings: Settings; onSaved: (s
   function confirm(event: FormEvent) {
     event.preventDefault();
     if (commissionBps === null || pending) return;
-    dialog.current?.showModal();
+    setConfirmOpen(true);
   }
 
   async function save() {
     if (commissionBps === null || pending) return;
-    dialog.current?.close();
+    setConfirmOpen(false);
     setPending(true);
     onSaved(false);
     setMessage("");
@@ -77,13 +78,8 @@ function SettingsEditor({ settings, onSaved }: { settings: Settings; onSaved: (s
     </div>
     {message && <p className="rq-error" role="alert">{message}</p>}
     <button className="rq-button rq-primary" disabled={pending || commissionBps === null}>{pending ? "Enregistrement…" : "Enregistrer les modifications"}</button>
-    <dialog ref={dialog} className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl border border-violet-100 bg-white p-6 shadow-xl backdrop:bg-slate-900/40" aria-labelledby="financial-confirm-title">
-      <h2 id="financial-confirm-title" className="mb-3 font-semibold">Appliquer les nouveaux paramètres ?</h2>
+    <QuickJobDialog open={confirmOpen} title="Appliquer les nouveaux paramètres ?" description="Cette modification affectera les futurs calculs financiers." variant="payment" onClose={() => !pending && setConfirmOpen(false)} busy={pending} actions={<><button type="button" className="rq-button" disabled={pending} onClick={() => setConfirmOpen(false)}>Annuler</button><button type="button" className="rq-button rq-primary" disabled={pending} onClick={() => void save()}>Confirmer</button></>}>
       <p>Taux de {commissionBps === null ? "" : commissionBps / 100} %, délai de paiement de {paymentHours} h après le Check-out.</p>
-      <div className="rq-form-actions">
-        <button type="button" className="rq-button" onClick={() => dialog.current?.close()}>Annuler</button>
-        <button type="button" className="rq-button rq-primary" onClick={save}>Confirmer</button>
-      </div>
-    </dialog>
+    </QuickJobDialog>
   </form>;
 }

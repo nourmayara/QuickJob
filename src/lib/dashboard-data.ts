@@ -3,9 +3,12 @@ import type { Prisma } from "@prisma/client";
 import prisma from "./prisma";
 import { localParts, scheduleInstant } from "./schedule-time";
 import { activeScheduleStatuses } from "./schedule-service";
-import { publishedMissionWhere, workerMissionInclude } from "./worker-data";
+import { publishedMissionWhere } from "./worker-data";
+import { getWorkerMatchingProfile } from "./matching-service";
 import { missionInclude, workerSelect } from "./recruiter-data";
 import { aggregateMissionsByGovernorate } from "./tunisia-geography";
+import { expirePendingApplications } from "./application-expiration";
+import { publishedReviewWhere } from "./review-service";
 
 export function upcomingMissionWhere(now = new Date()): Prisma.MissionWhereInput {
   const { date, time } = localParts(now);
@@ -13,28 +16,27 @@ export function upcomingMissionWhere(now = new Date()): Prisma.MissionWhereInput
   return { status: { in: activeScheduleStatuses }, startTime: { not: null }, endTime: { not: null }, OR: [{ date: { gt: civilDate } }, { date: civilDate, startTime: { gte: time } }] };
 }
 export async function workerDashboardData(workerId: number) {
+  await expirePendingApplications();
+  const profile = await getWorkerMatchingProfile(workerId);
   return prisma.$transaction(async tx => {
-    const profile = await tx.user.findUniqueOrThrow({ where: { id: workerId }, select: { city: true, skills: true, languages: true } });
     const upcomingWhere = { ...upcomingMissionWhere(), applications: { some: { workerId, status: "ACCEPTED" } } } satisfies Prisma.MissionWhereInput;
     const availableWhere = { AND: [publishedMissionWhere, upcomingMissionWhere()], applications: { none: { workerId } } } satisfies Prisma.MissionWhereInput;
     const completedWhere = { status: "COMPLETED", applications: { some: { workerId, status: "ACCEPTED" } } } satisfies Prisma.MissionWhereInput;
-    const [published, applications, selected, pending, completed, rating, upcomingCount, upcoming, nearby] = await Promise.all([
+    const [published, applications, selected, pending, completed, rating, upcomingCount, upcoming] = await Promise.all([
       tx.mission.count({ where: availableWhere }),
       tx.application.count({ where: { workerId } }),
       tx.application.count({ where: { workerId, status: "ACCEPTED" } }),
       tx.application.count({ where: { workerId, status: "PENDING", mission: { status: { in: ["PUBLISHED", "FULL", "CLOSED"] } } } }),
       tx.mission.aggregate({ where: completedWhere, _count: { id: true, pay: true }, _sum: { pay: true } }),
-      tx.review.aggregate({ where: { recipientId: workerId }, _avg: { rating: true }, _count: { rating: true } }),
+      tx.review.aggregate({ where: { recipientId: workerId, ...publishedReviewWhere }, _avg: { rating: true }, _count: { rating: true } }),
       tx.mission.count({ where: upcomingWhere }),
-      tx.mission.findMany({ where: upcomingWhere, select: { id: true, title: true, date: true, startTime: true, endTime: true, city: true, applications: { where: { workerId }, select: { id: true } } }, orderBy: [{ date: "asc" }, { startTime: "asc" }, { id: "asc" }], take: 3 }),
-      tx.mission.findMany({ where: { ...availableWhere, ...(profile.city?.trim() ? { city: { contains: profile.city.trim() } } : {}) }, include: workerMissionInclude(workerId), orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 4 }),
+      tx.mission.findMany({ where: upcomingWhere, select: { id: true, title: true, date: true, startTime: true, endTime: true, city: true, applications: { where: { workerId, status: "ACCEPTED" }, select: { id: true, recruitmentOrigin: true } } }, orderBy: [{ date: "asc" }, { startTime: "asc" }, { id: "asc" }], take: 3 }),
     ]);
-    const localRecommendations = !!profile.city?.trim() && nearby.length > 0;
-    const missions = nearby.length || !profile.city?.trim() ? nearby : await tx.mission.findMany({ where: availableWhere, include: workerMissionInclude(workerId), orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 4 });
-    return { profile, published, applications, selected, pending, completed: completed._count.id, declaredPay: completed._sum.pay ?? 0, missingPay: completed._count.id - completed._count.pay, averageRating: rating._avg.rating, reviewCount: rating._count.rating, upcomingCount, upcoming, missions, localRecommendations };
+    return { profile, published, applications, selected, pending, completed: completed._count.id, declaredPay: completed._sum.pay ?? 0, missingPay: completed._count.id - completed._count.pay, averageRating: rating._avg.rating, reviewCount: rating._count.rating, upcomingCount, upcoming };
   });
 }
 export async function recruiterDashboardData(recruiterId: number, now = new Date()) {
+  await expirePendingApplications(prisma, now);
   const scope = { recruiterId };
   const [year, month] = localParts(now).date.slice(0, 7).split("-").map(Number);
   const months = Array.from({ length: 6 }, (_, i) => {
@@ -48,11 +50,12 @@ export async function recruiterDashboardData(recruiterId: number, now = new Date
     };
   });
   return prisma.$transaction(async tx => {
-    const [active, applications, selected, completed, missions, recent, upcoming, missionGroups, categoryGroups, applicationGroups, monthlyApplications] = await Promise.all([
+    const [active, applications, selected, completed, reputation, missions, recent, upcoming, missionGroups, categoryGroups, applicationGroups, monthlyApplications] = await Promise.all([
       tx.mission.count({ where: { ...scope, status: { in: activeScheduleStatuses } } }),
       tx.application.count({ where: { mission: scope } }),
       tx.user.count({ where: { applications: { some: { status: "ACCEPTED", mission: { ...scope, status: { in: activeScheduleStatuses } } } } } }),
       tx.mission.count({ where: { ...scope, status: "COMPLETED" } }),
+      tx.review.aggregate({ where: { recipientId: recruiterId, ...publishedReviewWhere }, _avg: { rating: true }, _count: { rating: true } }),
       tx.mission.findMany({ where: scope, include: missionInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 5 }),
       tx.application.findMany({ where: { mission: scope }, include: { worker: { select: workerSelect }, mission: { select: { title: true } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 4 }),
       tx.mission.findMany({ where: { ...scope, ...upcomingMissionWhere() }, include: missionInclude, orderBy: [{ date: "asc" }, { startTime: "asc" }, { id: "asc" }], take: 3 }),
@@ -64,7 +67,7 @@ export async function recruiterDashboardData(recruiterId: number, now = new Date
     const totalMissions = missionGroups.reduce((sum, g) => sum + g._count._all, 0);
     const hired = applicationGroups.find(g => g.status === "ACCEPTED")?._count._all || 0;
     const pending = applicationGroups.find(g => g.status === "PENDING")?._count._all || 0;
-    return { active, applications, selected, completed, missions, recent, upcoming, hired, pending, totalMissions,
+    return { active, applications, selected, completed, averageRating: reputation._avg.rating, reviewCount: reputation._count.rating, missions, recent, upcoming, hired, pending, totalMissions,
       charts: {
         applications: months.map(m => ({ key: m.key, label: m.label, value: monthlyApplications.filter(application => application.createdAt >= m.start && application.createdAt < m.end).length })),
         missions: [{ label: "Actives", value: active, color: "#1768ff" }, { label: "Terminées", value: completed, color: "#ffcc28" }, { label: "Autres statuts", value: totalMissions - active - completed, color: "#ae8af5" }],

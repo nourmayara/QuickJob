@@ -1,0 +1,23 @@
+import Link from "next/link";
+import prisma from "@/lib/prisma";
+import { requirePageRole } from "@/lib/authorization";
+import { expirePendingApplications } from "@/lib/application-expiration";
+import { EmptyState, PageHeading, formatDate } from "@/components/recruiter/ui";
+import SoftIcon from "@/components/SoftIcon";
+import ReplacementInvitationActions from "@/components/worker/ReplacementInvitationActions";
+import ReplacementInvitationRefresh from "@/components/worker/ReplacementInvitationRefresh";
+import "./replacement-invitations.css";
+
+const labels: Record<string, string> = { PENDING: "En attente de réponse", ACCEPTED: "Acceptée", DECLINED: "Refusée", EXPIRED: "Expirée", CANCELLED: "Fermée" };
+const dateTime = (value: Date) => value.toLocaleString("fr-FR", { timeZone: "Africa/Tunis", dateStyle: "medium", timeStyle: "short" });
+
+export default async function WorkerReplacementInvitations() {
+  const user = await requirePageRole(["TRAVAILLEUR"]);
+  await expirePendingApplications();
+  const offers = await prisma.replacementOffer.findMany({ where: { workerId: user.id }, select: { id: true, status: true, createdAt: true, expiresAt: true, respondedAt: true, applicationId: true, mission: { select: { id: true, title: true, description: true, date: true, startTime: true, endTime: true, city: true, address: true, pay: true, status: true, recruiter: { select: { firstName: true, name: true, companyName: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+  const pending = offers.filter(offer => offer.status === "PENDING").length;
+  return <div className="wkr-page"><ReplacementInvitationRefresh/><PageHeading eyebrow="INVITATIONS DIRECTES" title="Invitations de remplacement" description="Les recruteurs peuvent vous proposer directement une place libérée. Ces invitations sont entièrement séparées de vos candidatures classiques." action={<Link className="rq-button" href="/dashboard/travailleur/candidatures">Mes candidatures</Link>}/>
+    <section className="wkr-summary"><article><SoftIcon name="mail" size={25}/><div><strong>{pending}</strong><span>nouvelle{pending > 1 ? "s" : ""} invitation{pending > 1 ? "s" : ""}</span></div></article><p><strong>Invitation directe du recruteur</strong> Une acceptation confirme immédiatement votre sélection. Vous accéderez ensuite aux contrats électroniques.</p></section>
+    {offers.length ? <section className="wkr-list" aria-label="Historique des invitations">{offers.map(offer => { const recruiter = offer.mission.recruiter.companyName || `${offer.mission.recruiter.firstName} ${offer.mission.recruiter.name}`.trim(); const actionable = offer.status === "PENDING"; return <article className={`wkr-card wkr-${offer.status.toLowerCase()}`} key={offer.id}><header><div><span>INVITATION DIRECTE DU RECRUTEUR</span><h2>{offer.mission.title}</h2><p>Proposée par <strong>{recruiter}</strong> · envoyée le {dateTime(offer.createdAt)}</p></div><span className="wkr-status">{labels[offer.status] || offer.status}</span></header><p className="wkr-description">{offer.mission.description}</p><dl><div><dt>Date</dt><dd>{formatDate(offer.mission.date)}</dd></div><div><dt>Horaires</dt><dd>{offer.mission.startTime || "—"} – {offer.mission.endTime || "—"}</dd></div><div><dt>Localisation</dt><dd>{[offer.mission.address, offer.mission.city].filter(Boolean).join(", ") || "À préciser"}</dd></div><div><dt>Rémunération</dt><dd>{offer.mission.pay === null ? "À préciser" : `${offer.mission.pay.toLocaleString("fr-TN")} TND`}</dd></div><div><dt>Échéance de réponse</dt><dd>{dateTime(offer.expiresAt)}</dd></div></dl>{actionable ? <><div className="wkr-confirmation-note"><SoftIcon name="shield" tone="yellow" size={19}/><p><strong>Votre acceptation vaut sélection définitive.</strong> Le recruteur n’aura pas à valider une seconde fois.</p></div><ReplacementInvitationActions offerId={offer.id}/></> : <div className="wkr-followup">{offer.status === "ACCEPTED" ? <><div><strong>Prochaines étapes</strong><span>Contrats électroniques → Check-in → Check-out → Paiement</span></div><Link className="rq-button rq-primary" href="/dashboard/travailleur/finance">Voir mes contrats</Link></> : <p>{offer.status === "DECLINED" ? "Vous avez refusé cette invitation." : offer.status === "EXPIRED" ? "L’échéance est dépassée : aucune action n’est possible." : "Cette invitation a été fermée car la mission n’est plus disponible."}</p>}</div>}</article>; })}</section> : <EmptyState icon="mail" title="Aucune invitation de remplacement">Lorsqu’un recruteur vous proposera directement une place libérée, l’invitation apparaîtra ici.</EmptyState>}
+  </div>;
+}

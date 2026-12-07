@@ -14,8 +14,9 @@ export const workerProfileSchema = z.object({
 }).strict();
 export const selectedSkillSchema = z.object({
   name: z.string().trim().min(2).max(60),
+  skillId: z.string().url().max(300).optional(),
   evidence: z.string().trim().max(180).optional(),
-  source: z.enum(["manual", "llm", "rule-based", "structured"]),
+  source: z.enum(["manual", "ml", "structured"]),
 }).strict();
 export const workerProfileUpdateSchema = workerProfileSchema.extend({ selectedSkills: z.array(selectedSkillSchema).max(30) });
 export const skillAnalysisSchema = z.object({ experience: z.string().trim().min(20, "Décrivez un peu plus précisément votre expérience avant l’analyse.").max(5000) }).strict();

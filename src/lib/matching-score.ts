@@ -80,16 +80,14 @@ export function scoreMatch(input: MatchInput, weights: MatchingWeights = { ...DE
   const locationMatch = Boolean(workerCity && missionCity && workerCity === missionCity);
 
   let availabilityScore = 0;
-  let availabilityExplanation = "Créneau de mission ou disponibilités non renseignés.";
+  let availabilityExplanation = "Le créneau de la mission n’est pas renseigné.";
   if (input.mission.startAt && input.mission.endAt) {
     const overlaps = input.worker.availabilities.filter(slot => slot.startAt < input.mission.endAt! && slot.endAt > input.mission.startAt!);
     if (overlaps.some(slot => slot.kind === "UNAVAILABLE")) {
       availabilityExplanation = "Une indisponibilité déclarée chevauche la mission.";
-    } else if (overlaps.some(slot => slot.kind === "AVAILABLE" && slot.startAt <= input.mission.startAt! && slot.endAt >= input.mission.endAt!)) {
-      availabilityScore = 1;
-      availabilityExplanation = "Une disponibilité déclarée couvre tout le créneau.";
     } else {
-      availabilityExplanation = "Aucune disponibilité déclarée ne couvre tout le créneau.";
+      availabilityScore = 1;
+      availabilityExplanation = "Aucune indisponibilité déclarée ne chevauche la mission.";
     }
   }
 

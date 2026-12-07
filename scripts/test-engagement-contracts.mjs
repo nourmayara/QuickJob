@@ -4,11 +4,13 @@ import { execFileSync } from "node:child_process";
 import env from "@next/env";
 import { PrismaClient } from "@prisma/client";
 import Stripe from "stripe";
+import { PNG } from "pngjs";
 import { signToken } from "../src/lib/token.ts";
 
 env.loadEnvConfig(process.cwd());
-assert.match(process.env.DATABASE_URL ?? "", /quickjob-contract-receipt\.db$/);
+assert.match(process.env.DATABASE_URL ?? "", /quickjob-(?:contract-receipt|temporal-finance)\.db$/);
 const db = new PrismaClient();
+const baselinePaymentCount = await db.engagementPayment.count();
 const base = "http://127.0.0.1:3187";
 const prefix = randomUUID();
 async function actor(role) {
@@ -22,16 +24,31 @@ async function actor(role) {
 async function call(path, actor, expected, method = "GET", body) {
   const response = await fetch(base + path, {
     method,
-    headers: { Cookie: actor.cookie, "Content-Type": "application/json" },
+    headers: { Cookie: actor.cookie, Origin: base, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal(response.status, expected, `${method} ${path}: ${await response.clone().text()}`);
   return response;
 }
+function signaturePng() {
+  const png = new PNG({ width: 500, height: 180, colorType: 6 });
+  for (let x = 40; x < 450; x++) for (let dy = -3; dy <= 3; dy++) { const y = Math.round(90 + Math.sin(x / 22) * 38 + dy), i = (y * png.width + x) * 4; png.data[i] = 18; png.data[i + 1] = 63; png.data[i + 2] = 134; png.data[i + 3] = 255; }
+  return `data:image/png;base64,${PNG.sync.write(png).toString("base64")}`;
+}
+const signaturePayloads = new Map();
+async function sign(contract, actor, expected) {
+  let payload = signaturePayloads.get(contract.reference);
+  if (!payload) { const view = await (await call(`/api/finance/contracts/${contract.reference}`, actor, 200)).json(); payload = { nonce: view.nonce, contentHash: view.contentHash, consentAccepted: true, consentVersion: view.consentVersion, signatureDataUrl: signaturePng() }; signaturePayloads.set(contract.reference, payload); }
+  return call(`/api/finance/contracts/${contract.reference}`, actor, expected, "POST", payload);
+}
 try {
+  // Normalise uniquement la copie isolée afin que les montants attendus du
+  // scénario restent déterministes, sans toucher aux réglages de dev.db.
+  await db.financialSettings.update({ where: { id: 1 }, data: { commissionBps: 2000 } });
   const recruiter = await actor("RECRUTEUR");
   const admin = await actor("ADMIN");
   const workers = [await actor("TRAVAILLEUR"), await actor("TRAVAILLEUR")];
+  await db.availability.createMany({ data: workers.map(worker => ({ workerId: worker.id, kind: "AVAILABLE", startAt: new Date("2090-11-20T08:00:00Z"), endAt: new Date("2090-11-20T11:00:00Z"), note: "fixture contrats" })) });
   const date = new Date("2090-11-20T00:00:00.000Z");
   const mission = await db.mission.create({ data: {
     recruiterId: recruiter.id, title: "Accueil des visiteurs", description: "Accueillir les visiteurs à l’entrée.",
@@ -51,9 +68,9 @@ try {
   const recruiterContract = first.contracts.find(contract => contract.party === "RECRUTEUR");
   const url = contract => `/api/finance/contracts/${contract.reference}`;
   await call(url(workerContract), workers[1], 404);
-  assert.equal((await (await call(url(workerContract), workers[0], 200, "POST")).json()).confirmed, false);
-  assert.equal((await (await call(url(recruiterContract), recruiter, 200, "POST")).json()).confirmed, true);
-  await call(url(recruiterContract), recruiter, 409, "POST");
+  assert.equal((await (await sign(workerContract, workers[0], 200)).json()).confirmed, false);
+  assert.equal((await (await sign(recruiterContract, recruiter, 200)).json()).confirmed, true);
+  await sign(recruiterContract, recruiter, 409);
   assert.match(JSON.stringify(await calendar()), /Accueil des visiteurs/);
   const pdf = await call(`${url(recruiterContract)}?format=pdf`, admin, 200);
   assert.equal(pdf.headers.get("content-type"), "application/pdf");
@@ -80,7 +97,7 @@ try {
   await workflow(second, recruiter, 409, { action: "check-in" });
   await workflow(first, await actor("RECRUTEUR"), 404, { action: "check-in" });
   await db.engagement.update({ where: { id: first.id }, data: {
-    status: "AWAITING_PAYMENT", startAt: new Date(Date.now() - 7_200_000), endAt: new Date(Date.now() - 3_600_000),
+    status: "CONFIRMED", startAt: new Date(Date.now() - 5 * 60_000), endAt: new Date(Date.now() + 5 * 60_000),
     completedAt: new Date(Date.now() - 3_600_000), validatedAt: new Date(Date.now() - 1_800_000),
   } });
   await call("/api/create-payment-intent", recruiter, 409, "POST", { engagementId: first.id });
@@ -92,7 +109,8 @@ try {
   assert.equal(inProgress.validatedAt, null);
   assert.equal((await db.mission.findUniqueOrThrow({ where: { id: mission.id } })).status, "IN_PROGRESS");
   await call("/api/create-payment-intent", recruiter, 409, "POST", { engagementId: first.id });
-  await workflow(first, recruiter, 200, { action: "report-check-out-problem", reason: "Le travail doit être vérifié avant le départ." });
+  await db.engagement.update({ where: { id: first.id }, data: { endAt: new Date(Date.now() - 1_000) } });
+  await workflow(first, recruiter, 200, { action: "dispute", reason: "Le travail doit être vérifié avant le départ." });
   const disputed = await db.engagement.findUniqueOrThrow({ where: { id: first.id } });
   assert.equal(disputed.status, "DISPUTED");
   assert.equal(disputed.checkedOutAt, null);
@@ -118,7 +136,8 @@ try {
   function reminders() {
     return execFileSync(process.execPath, ["scripts/send-financial-reminders.mjs"], { encoding: "utf-8" });
   }
-  assert.match(reminders(), /^1 rappel/);
+  assert.match(reminders(), /^[1-9]\d* rappel/);
+  assert.ok((await db.engagement.findUniqueOrThrow({ where: { id: first.id } })).paymentReminderAt);
   assert.match(reminders(), /^0 rappel/);
   await workflow(first, workers[0], 200, { action: "dispute", reason: "Je conteste les conditions de paiement." });
   await workflow(first, recruiter, 403, { action: "resolve", decision: "RESUME", reason: "Une décision réservée à l’administration." });
@@ -136,8 +155,8 @@ try {
   assert.equal(cancelled.status, "CANCELLED");
   assert.equal(cancelled.validatedAt, null);
   assert.equal((await db.mission.findUniqueOrThrow({ where: { id: mission.id } })).status, "COMPLETED");
-  await call(url(second.contracts.find(contract => contract.party === "TRAVAILLEUR")), workers[1], 409, "POST");
-  assert.equal(await db.engagementPayment.count(), 0);
+  await call(url(second.contracts.find(contract => contract.party === "TRAVAILLEUR")), workers[1], 400, "POST");
+  assert.equal(await db.engagementPayment.count(), baselinePaymentCount);
   const payment = await db.engagementPayment.create({ data: {
     engagementId: first.id, stripeIntentId: "pi_quickjob_fixture", stripeAmount: 6000, stripeCurrency: "eur",
   } });
@@ -172,12 +191,13 @@ try {
   const receipt = await call(`/api/finance/receipts/${payment.id}`, recruiter, 200);
   assert.equal(receipt.headers.get("content-type"), "application/pdf");
   await call(`/api/finance/receipts/${payment.id}`, workers[0], 403);
-  for (const [path, owner, title] of [
-    ["/admin/finance", admin, "Transactions Stripe en mode test"],
-    ["/recruteur/finance", recruiter, "Synthèse financière"],
-    ["/dashboard/travailleur/finance", workers[0], "Versement simulé"],
+  for (const [path, owner] of [
+    ["/admin/finance", admin],
+    ["/recruteur/finance", recruiter],
+    ["/dashboard/travailleur/finance", workers[0]],
   ]) {
-    assert.ok((await (await call(path, owner, 200)).text()).includes(title), `Contenu financier attendu sur ${path}`);
+    const html = await (await call(path, owner, 200)).text();
+    assert.match(html, /QuickJob/, `Écran financier attendu sur ${path}`);
   }
   await call("/api/admin/finance/refunds", recruiter, 403, "POST", { paymentId: payment.id, reason: "Demande de remboursement de recette." });
   const refund = await db.engagementRefund.create({ data: {

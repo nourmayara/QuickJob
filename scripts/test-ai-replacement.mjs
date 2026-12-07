@@ -4,18 +4,19 @@ import { PrismaClient } from "@prisma/client";
 import env from "@next/env";
 env.loadEnvConfig(process.cwd());
 const db = new PrismaClient(), base = process.env.TEST_BASE_URL || "http://localhost:3200";
-const prefix = `ai-replacement-${Date.now()}`; const userIds = []; let missionId;
+const prefix = `ai-replacement-${Date.now()}`; const userIds = []; const missionIds = []; let missionId;
 async function call(path, expected, actor, method = "GET", body) { const started = performance.now(); const response = await fetch(base + path, { method, redirect: "manual", headers: { ...(actor ? { Cookie: actor.cookie } : {}), "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }); const text = await response.clone().text(); assert.equal(response.status, expected, `${method} ${path}: ${response.status}: ${text.slice(0, 300)}`); return { response, data: response.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text, ms: performance.now() - started }; }
 async function account(label, role) { const { response, data } = await call("/api/auth/register", 201, null, "POST", { name: "Audit", firstName: label, email: `${prefix}-${label}@example.invalid`, phone: "+216 12345678", password: "test-password123", confirmPassword: "test-password123", acceptTerms: true, role, ...(role === "RECRUTEUR" ? { recruiterType: "INDIVIDUAL" } : {}) }); const actor = { ...data, cookie: response.headers.get("set-cookie").split(";")[0] }; userIds.push(actor.id); return actor; }
 try {
-  const recruiter = await account("recruiter", "RECRUTEUR"), cancelledWorker = await account("cancelled", "TRAVAILLEUR"), candidate = await account("candidate", "TRAVAILLEUR"), intruder = await account("intruder", "TRAVAILLEUR");
+  const recruiter = await account("recruiter", "RECRUTEUR"), cancelledWorker = await account("cancelled", "TRAVAILLEUR"), candidate = await account("candidate", "TRAVAILLEUR"), alternate = await account("alternate", "TRAVAILLEUR"), expiredCandidate = await account("expired", "TRAVAILLEUR"), intruder = await account("intruder", "TRAVAILLEUR");
   await db.recruiterVerification.update({ where: { userId: recruiter.id }, data: { status: "APPROUVE" } });
   const date = new Date("2035-08-20T00:00:00Z");
-  const mission = await db.mission.create({ data: { recruiterId: recruiter.id, title: `${prefix} mission`, description: "Service en salle et prise de commandes.", status: "FULL", category: "Restauration", city: "Tunis", date, startTime: "09:00", endTime: "13:00", capacity: 1, skills: "Service en salle, prise de commandes" } }); missionId = mission.id;
+  const mission = await db.mission.create({ data: { recruiterId: recruiter.id, title: `${prefix} mission`, description: "Service en salle et prise de commandes.", status: "FULL", category: "Restauration", city: "Tunis", date, startTime: "09:00", endTime: "13:00", capacity: 1, pay: 120, skills: "Service en salle, prise de commandes" } }); missionId = mission.id; missionIds.push(mission.id);
   const cancelled = await db.application.create({ data: { missionId, workerId: cancelledWorker.id, status: "ACCEPTED" } });
-  const candidateApplication = await db.application.create({ data: { missionId, workerId: candidate.id, status: "PENDING" } });
-  await db.user.update({ where: { id: candidate.id }, data: { city: "Tunis", skills: "Service en salle, prise de commandes", experience: "2 ans en restauration" } });
-  await db.availability.create({ data: { workerId: candidate.id, kind: "AVAILABLE", note: "audit", startAt: new Date("2035-08-20T08:00:00Z"), endAt: new Date("2035-08-20T12:00:00Z") } });
+  const expiredApplication = await db.application.create({ data: { missionId, workerId: expiredCandidate.id, status: "EXPIRED", recruitmentOrigin: "CLASSIC" } });
+  await db.user.update({ where: { id: candidate.id }, data: { city: "Tunis", skills: "Service en salle, prise de commandes", experience: "2 ans en restauration", recommendationOptIn: true } });
+  await db.user.update({ where: { id: expiredCandidate.id }, data: { city: "Tunis", skills: "Service en salle, prise de commandes", experience: "2 ans en restauration", recommendationOptIn: true } });
+  const availability = await db.availability.create({ data: { workerId: candidate.id, kind: "AVAILABLE", note: "audit", startAt: new Date("2035-08-20T08:00:00Z"), endAt: new Date("2035-08-20T12:00:00Z") } });
   await call("/api/recruteur/remplacements", 401, null, "POST", { cancelledApplicationId: cancelled.id, candidateId: candidate.id });
   await call("/api/recruteur/remplacements", 403, candidate, "POST", { cancelledApplicationId: cancelled.id, candidateId: candidate.id });
   const withdrawal = await call(`/api/applications/${cancelled.id}`, 200, cancelledWorker, "PATCH", { status: "CANCELLED" });
@@ -25,19 +26,51 @@ try {
   assert(await db.application.findFirst({ where: { id: cancelled.id, mission: { recruiterId: recruiter.id }, status: "CANCELLED", cancelledBy: "WORKER", cancelledFromStatus: "ACCEPTED" } }));
   const search = await call(`/recruteur/candidatures/${cancelled.id}/remplacement`, 200, recruiter);
   assert(search.data.includes(candidate.firstName));
+  await call("/api/recruteur/remplacements", 409, recruiter, "POST", { cancelledApplicationId: cancelled.id, candidateId: expiredCandidate.id });
+  assert.equal((await db.application.findUniqueOrThrow({ where: { id: expiredApplication.id } })).status, "EXPIRED");
   const proposal = await call("/api/recruteur/remplacements", 201, recruiter, "POST", { cancelledApplicationId: cancelled.id, candidateId: candidate.id });
   const offer = await db.replacementOffer.findUniqueOrThrow({ where: { id: proposal.data.id } }); assert.equal(offer.status, "PENDING");
-  assert(await db.notification.findFirst({ where: { userId: candidate.id, applicationId: candidateApplication.id, message: { contains: "remplacer" } } }));
+  assert.equal(offer.workerId, candidate.id); assert.equal(offer.applicationId, null);
+  assert(offer.expiresAt.getTime() <= Date.now() + 48 * 60 * 60 * 1000 + 5_000, "L’invitation ne dépasse pas 48 heures");
+  assert.equal(await db.application.count({ where: { missionId, workerId: candidate.id } }), 0, "Une invitation ne doit pas créer de candidature PENDING");
+  assert(await db.notification.findFirst({ where: { userId: candidate.id, kind: "REPLACEMENT", applicationId: null, message: { contains: "remplacer" } } }));
   await call(`/api/remplacements/${offer.id}`, 404, intruder, "PATCH", { status: "ACCEPTED" });
   await call(`/api/remplacements/${offer.id}`, 403, recruiter, "PATCH", { status: "ACCEPTED" });
+  await db.user.update({ where: { id: candidate.id }, data: { suspended: true } });
+  await call(`/api/remplacements/${offer.id}`, 401, candidate, "PATCH", { status: "ACCEPTED" });
+  await db.user.update({ where: { id: candidate.id }, data: { suspended: false, skills: "Service en salle" } });
+  const relogin = await call("/api/auth/login", 200, null, "POST", { email: candidate.email, password: "test-password123" }); candidate.cookie = relogin.response.headers.get("set-cookie").split(";")[0];
+  await call(`/api/remplacements/${offer.id}`, 409, candidate, "PATCH", { status: "ACCEPTED" });
+  await db.user.update({ where: { id: candidate.id }, data: { skills: "Service en salle, prise de commandes" } });
+  await db.availability.delete({ where: { id: availability.id } });
+  const unavailable = await db.availability.create({ data: { workerId: candidate.id, kind: "UNAVAILABLE", note: "audit-unavailable", startAt: new Date("2035-08-20T08:00:00Z"), endAt: new Date("2035-08-20T12:00:00Z") } });
+  await call(`/api/remplacements/${offer.id}`, 409, candidate, "PATCH", { status: "ACCEPTED" });
+  await db.availability.delete({ where: { id: unavailable.id } });
+  const conflictMission = await db.mission.create({ data: { recruiterId: recruiter.id, title: `${prefix} conflit`, description: "Conflit isolé", status: "CANCELLED", date, startTime: "10:00", endTime: "12:00", capacity: 1, pay: 10 } }); missionIds.push(conflictMission.id);
+  const conflictApplication = await db.application.create({ data: { missionId: conflictMission.id, workerId: candidate.id, status: "CANCELLED", recruitmentOrigin: "CLASSIC" } });
+  const conflictEngagement = await db.engagement.create({ data: { applicationId: conflictApplication.id, status: "AWAITING_CONTRACTS", workerMillimes: 10_000, commissionBps: 2_000, commissionMillimes: 2_000, totalMillimes: 12_000, startAt: new Date("2035-08-20T09:00:00Z"), endAt: new Date("2035-08-20T11:00:00Z") } });
+  await call(`/api/remplacements/${offer.id}`, 409, candidate, "PATCH", { status: "ACCEPTED" });
+  await db.engagement.delete({ where: { id: conflictEngagement.id } });
+  const secondary = await db.replacementOffer.create({ data: { missionId, cancelledApplicationId: cancelled.id, workerId: alternate.id, status: "PENDING", expiresAt: new Date(Date.now() + 60_000) } });
   const acceptance = await call(`/api/remplacements/${offer.id}`, 200, candidate, "PATCH", { status: "ACCEPTED" });
-  assert.equal((await db.application.findUniqueOrThrow({ where: { id: candidateApplication.id } })).status, "ACCEPTED");
-  assert.equal((await db.replacementOffer.findUniqueOrThrow({ where: { id: offer.id } })).status, "ACCEPTED");
+  const acceptedApplication = await db.application.findFirstOrThrow({ where: { missionId, workerId: candidate.id, recruitmentOrigin: "REPLACEMENT" } });
+  assert.equal(acceptedApplication.status, "ACCEPTED");
+  const acceptedOffer = await db.replacementOffer.findUniqueOrThrow({ where: { id: offer.id } });
+  assert.equal(acceptedOffer.status, "ACCEPTED"); assert.equal(acceptedOffer.applicationId, acceptedApplication.id);
+  assert(await db.engagement.findUnique({ where: { applicationId: acceptedApplication.id }, include: { contracts: true } }).then(row => row?.contracts.length === 2));
   assert.equal((await db.mission.findUniqueOrThrow({ where: { id: missionId } })).status, "FULL");
+  assert.equal((await db.replacementOffer.findUniqueOrThrow({ where: { id: secondary.id } })).status, "CANCELLED");
+  assert(await db.notification.findFirst({ where: { userId: alternate.id, message: { contains: "toutes les places" } } }));
   assert(await db.notification.findFirst({ where: { userId: recruiter.id, message: { contains: "remplacement" } } }));
+  const expirationMission = await db.mission.create({ data: { recruiterId: recruiter.id, title: `${prefix} expiration`, description: "Expiration isolée", status: "PUBLISHED", date, startTime: "15:00", endTime: "17:00", capacity: 1, pay: 20 } }); missionIds.push(expirationMission.id);
+  const expiringOffer = await db.replacementOffer.create({ data: { missionId: expirationMission.id, cancelledApplicationId: cancelled.id, workerId: expiredCandidate.id, status: "PENDING", expiresAt: new Date(Date.now() - 1_000) } });
+  await call("/dashboard/travailleur/candidatures", 200, expiredCandidate);
+  assert.equal((await db.replacementOffer.findUniqueOrThrow({ where: { id: expiringOffer.id } })).status, "EXPIRED");
+  await call(`/api/remplacements/${expiringOffer.id}`, 409, expiredCandidate, "PATCH", { status: "ACCEPTED" });
+  assert.equal((await db.replacementOffer.findUniqueOrThrow({ where: { id: expiringOffer.id } })).status, "EXPIRED", "Le statut EXPIRED doit persister après une acceptation refusée");
   console.log(`remplacement: annulation ${withdrawal.ms.toFixed(1)} ms, recherche ${search.ms.toFixed(1)} ms, proposition ${proposal.ms.toFixed(1)} ms, acceptation ${acceptance.ms.toFixed(1)} ms`);
   console.log("Remplacement E2E: permissions, notifications, confirmation et capacité validés.");
 } finally {
-  if (missionId) { await db.replacementOffer.deleteMany({ where: { missionId } }); await db.notification.deleteMany({ where: { missionId } }); await db.application.deleteMany({ where: { missionId } }); await db.mission.deleteMany({ where: { id: missionId } }); }
+  if (missionIds.length) { const engagements = await db.engagement.findMany({ where: { application: { missionId: { in: missionIds } } }, select: { id: true } }); const engagementIds = engagements.map(item => item.id); await db.replacementOffer.deleteMany({ where: { missionId: { in: missionIds } } }); await db.notification.deleteMany({ where: { missionId: { in: missionIds } } }); await db.engagementContract.deleteMany({ where: { engagementId: { in: engagementIds } } }); await db.engagement.deleteMany({ where: { id: { in: engagementIds } } }); await db.application.deleteMany({ where: { missionId: { in: missionIds } } }); await db.mission.deleteMany({ where: { id: { in: missionIds } } }); }
   await db.availability.deleteMany({ where: { workerId: { in: userIds } } }); await db.session.deleteMany({ where: { userId: { in: userIds } } }); await db.recruiterVerification.deleteMany({ where: { userId: { in: userIds } } }); await db.notification.deleteMany({ where: { userId: { in: userIds } } }); await db.user.deleteMany({ where: { id: { in: userIds } } }); await db.$disconnect();
 }

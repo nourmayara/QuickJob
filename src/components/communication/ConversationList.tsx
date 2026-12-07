@@ -49,9 +49,10 @@ export default function ConversationList({ conversations, base, page, selectedId
 
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") router.refresh(); };
-    const polling = window.setInterval(refresh, 8_000);
+    const polling = window.setInterval(refresh, 15_000);
     const clock = window.setInterval(() => setNow(Date.now()), 10_000);
-    return () => { window.clearInterval(polling); window.clearInterval(clock); };
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(polling); window.clearInterval(clock); window.removeEventListener("focus", refresh); };
   }, [router]);
 
   const visible = useMemo(() => {

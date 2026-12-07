@@ -22,13 +22,27 @@ async function req(route, method="GET", body, cookie="") {
   return response;
 }
 async function status(route, expected, method="GET", body, cookie="") {const r=await req(route,method,body,cookie);assert.equal(r.status,expected,`${method} ${route}: ${await r.clone().text()}`);checks++;return r;}
+async function redirected(route, expectedPath, cookie="") {
+  const response = await req(route, "GET", undefined, cookie);
+  if ([307, 308].includes(response.status)) {
+    const location = response.headers.get("location");
+    assert.ok(location, `En-tete Location absent pour ${route}`);
+    assert.equal(new URL(location, base).pathname, expectedPath);
+  } else {
+    const text = await response.clone().text();
+    assert.equal(response.status, 200, `GET ${route}: redirection attendue vers ${expectedPath}`);
+    assert.ok(text.includes("NEXT_REDIRECT") || text.includes("__next-page-redirect") || /<meta[^>]+http-equiv=["']?refresh/i.test(text), `Signal de redirection streamee Next absent pour ${route}`);
+    assert.ok(text.includes(expectedPath), `Destination streamee absente: ${expectedPath}`);
+  }
+  checks++;
+}
 const payload = (suffix, role) => ({name:"Test roles",firstName:"Alice",phone:"+216 12345678",email:prefix+suffix+"@example.invalid",password:"motdepasse123",confirmPassword:"motdepasse123",acceptTerms:true,role,...(role === "RECRUTEUR" ? {recruiterType:"INDIVIDUAL"}:{})});
 async function register(suffix,role) {
   const r=await status("/api/auth/register",201,"POST",payload(suffix,role));
   const user=await r.json(); const actor={...user,cookie:r.headers.get("set-cookie").split(";")[0]};users.push(actor);return actor;
 }
 async function mission(actor) {
-  const r=await status("/api/missions",201,"POST",{title:"Mission test",description:"Description de la mission de test"},actor.cookie);
+  const r=await status("/api/missions",201,"POST",{title:"Mission test",description:"Description de la mission de test",category:"Services",city:"Tunis",address:"10 rue des Fleurs",date:"2039-12-15",startTime:"09:00",endTime:"12:00",pay:90,capacity:2,skills:"Accueil",status:"PUBLISHED"},actor.cookie);
   const result=await r.json();missions.push(result.id);return result;
 }
 try {
@@ -39,10 +53,12 @@ try {
   const admin=await register("admin","TRAVAILLEUR");
   await prisma.user.update({where:{id:admin.id},data:{role:"ADMIN"}});
   await status("/dashboard/travailleur",200,"GET",undefined,wa.cookie);
-  await status("/dashboard/recruteur",307,"GET",undefined,wa.cookie);
-  await status("/dashboard/administrateur",307,"GET",undefined,ra.cookie);
+  await redirected("/dashboard/recruteur","/dashboard/travailleur",wa.cookie);
+  await redirected("/dashboard/administrateur","/recruteur/en-attente",ra.cookie);
   await status("/api/missions",403,"POST",{},wa.cookie);
   await status("/api/missions",403,"POST",{},admin.cookie);
+  await status("/api/missions",403,"POST",{title:"Mission interdite",description:"Compte recruteur encore en attente"},ra.cookie);
+  await prisma.recruiterVerification.updateMany({where:{userId:{in:[ra.id,rb.id]}},data:{status:"APPROUVE"}});
   await status("/api/profile",200,"GET",undefined,wa.cookie);
   await status("/api/profile",400,"PATCH",{role:"ADMIN"},wa.cookie);
   await status("/api/profile",400,"PATCH",{id:wb.id,name:"Attaque"},wa.cookie);
@@ -74,7 +90,7 @@ try {
   await status(`/api/missions/${ma.id}/applications`,404,"POST",{},wa.cookie);
   await status("/api/auth/logout",200,"POST",undefined,wa.cookie);
   await status("/api/auth/me",401,"GET",undefined,wa.cookie);
-  await status("/dashboard/travailleur",307,"GET",undefined,wa.cookie);
+  await redirected("/dashboard/travailleur","/api/auth/session-expired",wa.cookie);
   const login=await status("/api/auth/login",200,"POST",{email:wa.email,password:"motdepasse123"});
   assert.equal((await login.json()).role,"TRAVAILLEUR");
   const legacy=await new SignJWT({userId:wa.id,role:"ADMIN"}).setProtectedHeader({alg:"HS256"}).setIssuedAt().setExpirationTime("1h").sign(new TextEncoder().encode(process.env.JWT_SECRET));
@@ -86,9 +102,11 @@ try {
   await status("/api/auth/me",401,"GET",undefined,"session=invalid");
   console.log(`${checks} contrôles réussis, incluant les 10 scénarios demandés et la non-divulgation des secrets sur chaque réponse JSON.`);
 } finally {
-  const ids=users.map(u=>u.id);
-  await prisma.application.deleteMany({where:{OR:[{workerId:{in:ids}},{missionId:{in:missions}}]}});
-  await prisma.mission.deleteMany({where:{id:{in:missions}}});
-  await prisma.user.deleteMany({where:{email:{startsWith:prefix}}});
+  if (process.env.QUICKJOB_ISOLATED_TEST_DB !== "1") {
+    const ids=users.map(u=>u.id);
+    await prisma.application.deleteMany({where:{OR:[{workerId:{in:ids}},{missionId:{in:missions}}]}});
+    await prisma.mission.deleteMany({where:{id:{in:missions}}});
+    await prisma.user.deleteMany({where:{email:{startsWith:prefix}}});
+  }
   await prisma.$disconnect();
 }

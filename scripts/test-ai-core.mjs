@@ -8,7 +8,8 @@ const startAt = new Date("2035-06-10T08:00:00Z"), endAt = new Date("2035-06-10T1
 const perfect = { worker: { city: "Tunis", skillKeys: ["vente", "encaissement"], preferredCategories: [], experienceMonths: 24, availabilities: [{ startAt, endAt, kind: "AVAILABLE" }] }, mission: { city: "Tunis", category: "Commerce", requiredSkillKeys: ["vente", "encaissement"], requiredExperienceMonths: 12, startAt, endAt } };
 assert.equal(scoreMatch(perfect, weights).score, 100, "Un profil entièrement compatible doit obtenir 100");
 const partial = structuredClone(perfect); partial.worker.skillKeys = ["vente"]; partial.worker.city = "Sfax"; partial.worker.experienceMonths = 6; partial.worker.availabilities = [];
-assert.equal(scoreMatch(partial, weights).score, 28, "Le score partiel pondéré doit être 28");
+assert.equal(scoreMatch(partial, weights).score, 53, "L’absence de créneau déclaré conserve la disponibilité par défaut");
+assert.equal(scoreMatch(partial, weights).criteria.availability.score, 100);
 const unavailable = structuredClone(perfect); unavailable.worker.availabilities = [{ startAt, endAt, kind: "UNAVAILABLE" }];
 assert.equal(scoreMatch(unavailable, weights).criteria.availability.score, 0);
 assert.throws(() => scoreMatch(perfect, { skills: 0, category: 0, location: 0, availability: 0, experience: 0 }));

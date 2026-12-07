@@ -57,20 +57,27 @@ try {
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   socket.onmessage = event => {
     const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) { const p = pending.get(message.id); pending.delete(message.id); message.error ? p.reject(new Error(message.error.message)) : p.resolve(message.result); }
+    if (message.id && pending.has(message.id)) {
+      const p = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) p.reject(new Error(message.error.message));
+      else p.resolve(message.result);
+    }
     if (message.method === "Runtime.exceptionThrown") runtimeErrors.push(message.params.exceptionDetails.text);
   };
   await cdp("Page.enable"); await cdp("Runtime.enable"); await cdp("Network.enable");
   const registered = await fetch(`${base}/api/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Test", firstName: "Sarah", phone: "+216 12345678", email, password: "test-password123", confirmPassword: "test-password123", acceptTerms: true, role: "RECRUTEUR", recruiterType: "INDIVIDUAL" }) });
   assert.equal(registered.status, 201);
+  const registeredUser = await registered.clone().json();
+  await db.recruiterVerification.update({ where: { userId: registeredUser.id }, data: { status: "APPROUVE" } });
   const cookie = registered.headers.get("set-cookie").split(";")[0];
   await cdp("Network.setCookie", { name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: base, httpOnly: true });
   await mkdir(".artifacts", { recursive: true });
   for (const [width, height, name] of [[1440, 1080, "desktop"], [900, 1000, "tablet"], [390, 844, "mobile"]]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 760 });
     await go("/recruteur/dashboard");
-    assert.equal(await evaluate("document.querySelectorAll('.rq-stat').length"), 4);
-    assert.equal(await evaluate("document.querySelector('h1').textContent"), "Bonjour, Sarah 👋");
+    assert.equal(await evaluate("document.querySelectorAll('.rqd-kpi').length"), 4);
+    assert.ok((await evaluate("document.querySelector('h1').textContent")).startsWith("Bonjour, Sarah"));
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), `${name}: horizontal overflow`);
     assert.equal(await evaluate("document.querySelectorAll('.rq-nav-link[aria-current=page]').length"), 1);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.rq-app')).colorScheme"), "light");
@@ -92,7 +99,7 @@ try {
   // Verify the cancellation dialog, keyboard focus, and persisted result.
   await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent === 'Annuler').click()");
   await until("!!document.querySelector('[role=dialog]')");
-  assert.equal(await evaluate("document.activeElement.getAttribute('role')"), "dialog");
+  assert.equal(await evaluate("document.querySelector('[role=dialog]').contains(document.activeElement)"), true);
   await evaluate("[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent === 'Confirmer').click()");
   await until("document.querySelector('.rq-status-cancelled')?.textContent.includes('Annulée')");
   assert.equal((await db.mission.findFirst({ where: { recruiter: { email } } })).status, "CANCELLED");

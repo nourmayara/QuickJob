@@ -19,17 +19,18 @@ async function account(name, role) {
 try {
   const recruiter = await account("Recruteur", "RECRUTEUR");
   const a = await account("Amira", "TRAVAILLEUR"), b = await account("Sami", "TRAVAILLEUR"), c = await account("Lina", "TRAVAILLEUR");
+  await db.availability.createMany({ data: [a, b, c].map(worker => ({ workerId: worker.id, kind: "AVAILABLE", startAt: new Date("2030-12-15T08:00:00Z"), endAt: new Date("2030-12-15T16:00:00Z"), note: prefix })) });
   const m = await (await api("/api/missions", 201, recruiter, "POST", { title: `${prefix}Accueil restaurant`, description: "Accueillir les clients et préparer les tables pour le service.", category: "Restauration", city: "Tunis", address: "10 avenue de la Liberté", date: "2030-12-15", startTime: "09:00", endTime: "17:00", pay: 90, capacity: 2, skills: "Accueil", experience: "", status: "PUBLISHED" })).json();
   browser = await openWorkerBrowser(base);
   await browser.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await browser.cookie(a.cookie); await browser.go("/dashboard/travailleur/profil");
-  const profile = { city: "Tunis", skills: "Service, accueil", experience: "Deux ans en restauration", languages: "Arabe, français", bio: "Disponible pour vos événements." };
-  await browser.evaluate(`(() => { for (const [name,value] of Object.entries(${JSON.stringify(profile)})) document.querySelector('form [name='+name+']').value=value; document.querySelector('form .rq-form-actions button').click(); })()`);
+  const profile = { city: "Tunis", skills: "Service, accueil", selectedSkills: [{ name: "Service", source: "manual" }, { name: "Accueil", source: "manual" }], experience: "Deux ans en restauration", languages: "Arabe, français", bio: "Disponible pour vos événements." };
+  await browser.evaluate(`(() => { for (const [name,value] of Object.entries(${JSON.stringify(profile)}).filter(([name])=>name!=='selectedSkills')) { const input=document.querySelector('form [name='+name+']'); const setter=Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,'value').set; setter.call(input,value); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); } document.querySelector('form .rq-form-actions button').click(); })()`);
   await browser.until("!!document.querySelector('.rq-success')");
   assert.equal((await db.user.findUnique({ where: { id: a.id } })).experience, profile.experience);
   for (const worker of [b, c]) await api("/api/travailleur/profil", 200, worker, "PATCH", profile);
   await browser.go("/dashboard/travailleur/missions");
-  await browser.evaluate(`(() => { const values={q:${JSON.stringify(prefix)},city:'Tunis',category:'Restauration',date:'2030-12-15',payMin:'80',payMax:'100'}; for(const [name,value] of Object.entries(values)) document.querySelector('form [name='+name+']').value=value; document.querySelector('form button').click(); })()`);
+  await browser.evaluate(`(() => { const values={q:${JSON.stringify(prefix)},city:'Tunis',category:'Restauration',date:'2030-12-15',payMin:'80',payMax:'100'}; for(const [name,value] of Object.entries(values)) { const input=document.querySelector('form [name='+name+']'); const setter=Object.getOwnPropertyDescriptor(input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype,'value').set; setter.call(input,value); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); } document.querySelector('form button').click(); })()`);
   await browser.until(`new URLSearchParams(location.search).get('q') === ${JSON.stringify(prefix)} && document.querySelectorAll('.wk-compact-mission-card').length === 1`);
   for (const [width, height, name] of [[1440, 1000, "desktop"], [900, 1000, "tablet"], [390, 844, "mobile"]]) {
     await browser.cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 760 });
@@ -49,7 +50,7 @@ try {
   const message = "Je souhaite rejoindre votre équipe pour cette mission.";
   await browser.evaluate(`document.querySelector('.wk-apply-form textarea').value=${JSON.stringify(message)}; document.querySelector('.wk-apply-form button').click()`);
   await browser.until("!!document.querySelector('.rq-status-pending') && location.pathname.includes('/candidatures/')");
-  const appA = await db.application.findUniqueOrThrow({ where: { missionId_workerId: { missionId: m.id, workerId: a.id } } });
+  const appA = await db.application.findUniqueOrThrow({ where: { missionId_workerId_recruitmentOrigin: { missionId: m.id, workerId: a.id, recruitmentOrigin: "CLASSIC" } } });
   assert.equal(appA.message, message);
   const appB = await (await api(`/api/missions/${m.id}/applications`, 201, b, "POST", {})).json();
   const appC = await (await api(`/api/missions/${m.id}/applications`, 201, c, "POST", {})).json();

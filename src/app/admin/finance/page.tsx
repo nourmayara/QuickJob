@@ -46,8 +46,8 @@ export default async function FinancePage() {
       engagementId: engagement.id, recruiter: fullName(mission.recruiter), worker: fullName(worker),
       stripeIntentId: payment.stripeIntentId, totalMillimes: engagement.totalMillimes,
       commissionBps: engagement.commissionBps, commissionMillimes: engagement.commissionMillimes,
-      workerMillimes: engagement.workerMillimes, stripeAmount: payment.stripeAmount,
-      stripeCurrency: payment.stripeCurrency, createdAt: dates.format(payment.createdAt), paidAt: date(payment.paidAt),
+      workerMillimes: engagement.workerMillimes,
+      createdAt: dates.format(payment.createdAt), paidAt: date(payment.paidAt),
       dueAt: date(engagement.paymentDueAt), overdue: overdueIds.has(engagement.id),
       disputed: engagement.status === "DISPUTED",
       payout: payout ? { createdAt: dates.format(payout.createdAt), reversedAt: date(payout.reversedAt) } : null,
@@ -69,7 +69,7 @@ export default async function FinancePage() {
       <FinancialOverview role="ADMIN" userId={admin.id} />
     </section>
     <section id="transactions" aria-label="Transactions">
-      <Panel title="Transactions" description="Le total du contrat est en DT. Les montants Stripe correspondent à des paiements en mode test.">
+      <Panel title="Transactions" description="Tous les montants sont affichés en dinars tunisiens (DT).">
         <TransactionTable rows={rows} />
       </Panel>
     </section>

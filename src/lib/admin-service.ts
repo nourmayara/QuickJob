@@ -43,13 +43,19 @@ export async function moderateMission(adminId: number, id: number, reason: strin
     return { ok: true };
   });
 }
-export const reportInclude = { author: { select: { id: true, name: true, firstName: true, email: true } }, targetUser: { select: { id: true, name: true, firstName: true } }, mission: { select: { id: true, title: true } }, moderator: { select: { name: true, firstName: true } } } as const;
+export const reportInclude = { author: { select: { id: true, name: true, firstName: true, email: true } }, targetUser: { select: { id: true, name: true, firstName: true } }, mission: { select: { id: true, title: true } }, review: { select: { id: true, rating: true, comment: true, publishedAt: true, hiddenAt: true, moderationReason: true, authorId: true, recipientId: true, mission: { select: { title: true, category: true } } } }, moderator: { select: { name: true, firstName: true } } } as const;
 export async function createReport(user: { id: number; role: string }, input: z.infer<typeof reportInput>) {
   if (input.targetUserId === user.id) throw new WorkerError(400, "Vous ne pouvez pas signaler votre propre profil");
   if (input.missionId && !await prisma.mission.findFirst({ where: { id: input.missionId, OR: [publishedMissionWhere, { recruiterId: user.id }, { applications: { some: { workerId: user.id } } }] }, select: { id: true } })) throw new WorkerError(404, "Mission introuvable");
   if (input.targetUserId) {
     const related: Prisma.UserWhereInput = user.role === "TRAVAILLEUR" ? { role: "RECRUTEUR", missions: { some: { ...(input.missionId ? { id: input.missionId } : {}), OR: [publishedMissionWhere, { applications: { some: { workerId: user.id } } }] } } } : { role: "TRAVAILLEUR", applications: { some: { mission: { recruiterId: user.id, ...(input.missionId ? { id: input.missionId } : {}) } } } };
     if (!await prisma.user.findFirst({ where: { id: input.targetUserId, ...related }, select: { id: true } })) throw new WorkerError(404, "Profil non accessible dans ce contexte");
+  }
+  if (input.reviewId) {
+    const review = await prisma.review.findFirst({ where: { id: input.reviewId, publishedAt: { not: null }, hiddenAt: null }, select: { id: true, authorId: true, recipientId: true, recipient: { select: { role: true, applications: { where: { mission: { recruiterId: user.id } }, select: { id: true }, take: 1 }, missions: { where: publishedMissionWhere, select: { id: true }, take: 1 } } } } });
+    const direct = review && [review.authorId, review.recipientId].includes(user.id);
+    const contextual = review && (user.role === "RECRUTEUR" ? review.recipient.role === "TRAVAILLEUR" && review.recipient.applications.length > 0 : review.recipient.role === "RECRUTEUR" && review.recipient.missions.length > 0);
+    if (!review || (!direct && !contextual)) throw new WorkerError(404, "Avis inaccessible dans ce contexte");
   }
   return prisma.$transaction(async tx => {
     const report = await tx.report.create({ data: { ...input, authorId: user.id }, select: { id: true, kind: true, status: true, createdAt: true } });
@@ -68,10 +74,17 @@ export async function decideReport(adminId: number, id: number, input: z.infer<t
     await lockAdmin(tx, adminId);
     const report = await tx.report.findUnique({ where: { id } });
     if (!report) throw new WorkerError(404, "Signalement introuvable");
-    if (report.status !== input.expectedStatus || !["NOUVEAU", "EN_COURS"].includes(report.status) || report.status === input.status) throw new WorkerError(409, "Ce signalement a déjà été traité ou modifié. Actualisez la page.");
+    const restoreFinalReview = !!report.reviewId && input.reviewAction === "RESTORE" && report.status === "RESOLU" && input.expectedStatus === "RESOLU" && input.status === "RESOLU";
+    if (!restoreFinalReview && (report.status !== input.expectedStatus || !["NOUVEAU", "EN_COURS"].includes(report.status) || report.status === input.status)) throw new WorkerError(409, "Ce signalement a déjà été traité ou modifié. Actualisez la page.");
+    if (!report.reviewId && input.reviewAction !== "NONE") throw new WorkerError(400, "Cette action est réservée aux avis signalés");
     const updated = await tx.report.updateMany({ where: { id, status: input.expectedStatus }, data: { status: input.status, resolution: input.resolution || "Prise en charge", moderatorId: adminId, decidedAt: new Date() } });
     if (!updated.count) throw new WorkerError(409, "Une autre décision a été enregistrée");
     await tx.adminAction.create({ data: { adminId, targetType: "REPORT", targetId: id, action: `REPORT_${input.status}`, reason: input.resolution || "Prise en charge" } });
+    if (report.reviewId && input.reviewAction !== "NONE") {
+      const review = await tx.review.update({ where: { id: report.reviewId }, data: input.reviewAction === "HIDE" ? { hiddenAt: new Date(), moderatedAt: new Date(), moderatorId: adminId, moderationReason: input.resolution } : { hiddenAt: null, moderatedAt: new Date(), moderatorId: adminId, moderationReason: input.resolution }, select: { authorId: true, recipientId: true, applicationId: true, missionId: true } });
+      await tx.adminAction.create({ data: { adminId, targetType: "REVIEW", targetId: report.reviewId, action: input.reviewAction === "HIDE" ? "REVIEW_HIDE" : "REVIEW_RESTORE", reason: input.resolution } });
+      for (const userId of new Set([review.authorId, review.recipientId])) await tx.notification.upsert({ where: { userId_reviewId_kind: { userId, reviewId: report.reviewId, kind: "REVIEW_MODERATION" } }, update: { readAt: null, createdAt: new Date(), message: `Une nouvelle décision de modération a été prise concernant l’avis #${report.reviewId}.` }, create: { userId, kind: "REVIEW_MODERATION", reviewId: report.reviewId, applicationId: review.applicationId, missionId: review.missionId, message: `Une décision de modération a été prise concernant l’avis #${report.reviewId}.` } });
+    }
     if (report.authorId && ["RESOLU", "REJETE"].includes(input.status)) await tx.notification.create({ data: { userId: report.authorId, message: `Votre signalement #${id} a été ${input.status === "RESOLU" ? "résolu" : "rejeté"}. ${input.resolution}` } });
     return { ok: true };
   });

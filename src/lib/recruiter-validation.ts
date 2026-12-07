@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { profileImageSchema } from "./profile-validation";
+import { isFutureMissionInput } from "./schedule-time";
 
 export const missionStatuses = { DRAFT: "Brouillon", PUBLISHED: "Publiée", FULL: "Complète", IN_PROGRESS: "En cours", CLOSED: "Clôturée", COMPLETED: "Terminée", CANCELLED: "Annulée", MODERATED: "Masquée" } as const;
-export const applicationStatuses = { PENDING: "En attente", ACCEPTED: "Acceptée", REJECTED: "Refusée", CANCELLED: "Retirée" } as const;
+export const applicationStatuses = { PENDING: "En attente", ACCEPTED: "Acceptée", REJECTED: "Refusée", CANCELLED: "Retirée", EXPIRED: "Expirée" } as const;
 export const categories = ["Restauration", "Événementiel", "Commerce", "Logistique", "Administration", "Services", "Autre"];
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date invalide").refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Date invalide");
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Horaire invalide");
@@ -20,8 +21,7 @@ export const missionFields = z.object({
 }).strict();
 export const missionFormSchema = missionFields.extend({ status: z.enum(["DRAFT", "PUBLISHED"]).default("PUBLISHED") }).superRefine((v, ctx) => {
   if (v.endTime <= v.startTime) ctx.addIssue({ code: "custom", path: ["endTime"], message: "L’heure de fin doit suivre l’heure de début (même journée)" });
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  if (v.status === "PUBLISHED" && v.date < today) ctx.addIssue({ code: "custom", path: ["date"], message: "La date de publication ne peut pas être passée" });
+  if (v.status === "PUBLISHED" && !isFutureMissionInput(v.date, v.startTime, v.endTime)) ctx.addIssue({ code: "custom", path: ["date"], message: "Le début de la mission doit être futur (heure de Tunisie)" });
 });
 // Incomplete missions may be saved only as explicit drafts.
 export const missionCreateSchema = missionFields.partial().required({ title: true, description: true }).extend({ status: z.enum(["DRAFT", "PUBLISHED"]).default("PUBLISHED") }).strict().superRefine((value, ctx) => {

@@ -6,10 +6,11 @@ import SoftIcon from "@/components/SoftIcon";
 import { Avatar, Badge, EmptyState, PublishLink, formatDate } from "@/components/recruiter/ui";
 import { ApplicationTrend, MissionDistribution, MissionCategories, RecruitmentFunnel } from "@/components/recruiter/RecruiterDashboardCharts";
 import "./statistics.css";
+import RatingSummary from "@/components/reviews/RatingSummary";
 
 export default async function RecruiterDashboard() {
   const user = await requirePageRole(["RECRUTEUR"]);
-  const { active, applications, completed, missions, recent, upcoming, hired, pending, charts } = await recruiterDashboardData(user.id);
+  const { active, applications, completed, averageRating, reviewCount, missions, recent, upcoming, hired, pending, charts } = await recruiterDashboardData(user.id);
   const displayName = user.firstName || user.name;
   const stats: [string, number, IconName][] = [
     ["Missions actives", active, "briefcase"],
@@ -30,6 +31,7 @@ export default async function RecruiterDashboard() {
         <div><strong data-kpi={["active", "applications", "recruitments", "completed"][index]} data-value={value}>{value.toLocaleString("fr-FR")}</strong><h2>{label}</h2></div>
       </article>)}
     </section>
+    <section className="rqd-glass qj-recruiter-reputation" aria-label="Réputation du recruteur"><header><div><SoftIcon name="star" tone="yellow" size={20} /><h2>Réputation générale</h2></div></header><div style={{ padding: "8px 18px 18px" }}><RatingSummary average={averageRating} count={reviewCount} /></div></section>
 
     <div className="rqd-insights">
       <section className="rqd-glass rqd-performance">

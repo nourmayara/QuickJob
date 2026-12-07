@@ -12,9 +12,12 @@
 
 # testing
 /coverage
+/.artifacts/
+/.browser-*/
 
 # next.js
 /.next/
+/.next-stale-*/
 /out/
 
 # production
@@ -23,6 +26,9 @@
 # misc
 .DS_Store
 *.pem
+*.key
+*.p12
+*.pfx
 
 # debug
 npm-debug.log*
@@ -32,6 +38,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -42,12 +49,32 @@ next-env.d.ts
 
 /src/generated/prisma
 
-# Données locales
+# DonnÃ©es locales
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.bak
+*.backup
+*.dump
 cookies.txt
-!.env.example
 /prisma/backups/
-/.artifacts/
+
+# Python et Machine Learning
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+*.py[cod]
+*.egg-info/
+
+# Fichiers temporaires locaux
+.data/
+*.tmp
+*.temp
+*.swp
+*~

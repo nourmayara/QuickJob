@@ -47,7 +47,8 @@ try {
   for (const [actor, code] of [[null, 401], [worker, 403], [admin, 403], [pending, 403], [other, 404]]) await call(`/api/missions/${id}`, code, actor, "PATCH", { title: "Interdit" });
   await call(`/recruteur/missions/${id}/modifier`, 404, other);
   const application = await db.application.create({ data: { workerId: worker.id, missionId: id, status: "ACCEPTED" } });
-  for (const invalid of [{ endTime: "08:00" }, { startTime: "18:00" }, { date: "2020-01-01" }, { pay: -1 }, { capacity: 0 }]) await call(`/api/missions/${id}`, 400, recruiter, "PATCH", invalid);
+  for (const frozenSchedule of [{ endTime: "08:00" }, { startTime: "18:00" }, { date: "2020-01-01" }]) await call(`/api/missions/${id}`, 409, recruiter, "PATCH", frozenSchedule);
+  for (const invalid of [{ pay: -1 }, { capacity: 0 }]) await call(`/api/missions/${id}`, 400, recruiter, "PATCH", invalid);
   await call(`/api/missions/${id}`, 200, recruiter, "PATCH", { title: `${prefix}Modifiée`, city: "Sfax", pay: 120, capacity: 1 });
   check((await db.mission.findUniqueOrThrow({ where: { id } })).status === "FULL", "Capacity respects accepted applications");
   check((await results(worker)).length === 0, "Full mission unavailable");

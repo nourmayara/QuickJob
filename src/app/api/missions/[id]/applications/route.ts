@@ -3,7 +3,9 @@ import prisma from "@/lib/prisma";
 import { protectedRoute, idSchema, fail } from "@/lib/api";
 import { applicationInput } from "@/lib/worker-validation";
 import { applyToMission } from "@/lib/worker-service";
+import { expirePendingApplications } from "@/lib/application-expiration";
 export const GET = protectedRoute(["RECRUTEUR"], async (_request, context, user) => {
+  await expirePendingApplications();
   const id = idSchema.safeParse((await context.params).id);
   if(!id.success) return fail(400,"Identifiant invalide");
   if(!await prisma.mission.findFirst({where:{id:id.data,recruiterId:user.id}})) return fail(404,"Mission introuvable");

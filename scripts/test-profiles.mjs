@@ -24,7 +24,7 @@ try {
   const verification = await db.recruiterVerification.findUnique({ where: { userId: recruiter.id } });
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=';
   const profiles = [
-    [worker, recruiter, '/api/travailleur/profil', '/dashboard/travailleur/profil', { name: 'Martin', firstName: 'Amira', city: 'Tunis', skills: 'Accueil', experience: 'Deux ans en accueil', languages: 'Français, arabe', bio: 'Disponible', avatarUrl: image }],
+    [worker, recruiter, '/api/travailleur/profil', '/dashboard/travailleur/profil', { name: 'Martin', firstName: 'Amira', city: 'Tunis', skills: 'Accueil', selectedSkills: [{ name: 'Accueil', source: 'manual' }], experience: 'Deux ans en accueil', languages: 'Français, arabe', bio: 'Disponible', avatarUrl: image }],
     [recruiter, worker, '/api/recruteur/profil', '/recruteur/profil', { name: 'Durand', firstName: 'Sarah', companyName: 'Organisation test', sector: 'Services', bio: 'Notre activité', city: 'Tunis', address: '10 rue des Fleurs', phone: '+216 12345678', avatarUrl: image }],
   ];
   for (const [actor, other, api, page, profile] of profiles) {
@@ -34,7 +34,11 @@ try {
     for (const bio of ['Présentation initiale', 'Présentation modifiée']) {
       await request(api, 200, actor, 'PATCH', { ...profile, bio });
       const stored = await (await request(api, 200, actor)).json();
-      for (const [key, value] of Object.entries({ ...profile, bio })) assert.equal(stored[key], value);
+      for (const [key, value] of Object.entries({ ...profile, bio })) {
+        if (key === 'selectedSkills' || key === 'avatarUrl') continue;
+        assert.equal(stored[key], value);
+      }
+      assert.match(stored.avatarUrl, new RegExp(`^/api/users/${actor.id}/avatar/[a-f0-9]{64}\\.(png|jpg|webp)$`));
       assert.ok(!('password' in stored) && !('sessions' in stored));
       const html = await (await request(page, 200, actor)).text();
       assert.ok(html.includes(profile.name) && html.includes(bio));

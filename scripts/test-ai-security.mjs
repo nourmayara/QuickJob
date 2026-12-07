@@ -13,7 +13,9 @@ try {
   await call("/api/travailleur/competences/analyser", 403, recruiter, "POST", { experience: "Technicien support informatique pendant deux ans." });
   await call("/api/travailleur/competences/analyser", 400, worker, "POST", { experience: "" });
   const extraction = await call("/api/travailleur/competences/analyser", 200, worker, "POST", { experience: "Technicien support informatique, j’ai géré des tickets et installé des logiciels." });
-  assert(extraction.skills.some(item => item.name === "Support informatique") && extraction.skills.every(item => item.evidence));
+  assert.equal(extraction.provider, "model-1");
+  assert.equal(extraction.humanConfirmationRequired, true);
+  assert(extraction.skills.every(item => item.source === "ml" && /^https:\/\/|^http:\/\//.test(item.skillId)));
   await call("/api/travailleur/recommandations", 401, null);
   await call("/api/travailleur/recommandations", 403, recruiter);
   assert(Array.isArray(await call("/api/travailleur/recommandations", 200, worker)));

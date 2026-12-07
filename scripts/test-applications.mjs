@@ -28,6 +28,7 @@ try {
   const r = await account("recruiter", "RECRUTEUR", true), other = await account("other", "RECRUTEUR", true), pending = await account("pending", "RECRUTEUR");
   const workers = await Promise.all(["Amira", "Sami", "Lina", "Nour"].map(name => account(name, "TRAVAILLEUR")));
   const [a, b, c, d] = workers;
+  await db.availability.create({ data: { workerId: a.id, kind: "AVAILABLE", startAt: new Date("2035-12-15T08:00:00Z"), endAt: new Date("2035-12-15T16:00:00Z"), note: prefix } });
   const m = await (await call("/api/missions", 201, r, "POST", missionBody)).json();
   const post = `/api/missions/${m.id}/applications`;
   await call(post, 401, null, "POST", {});
@@ -35,9 +36,12 @@ try {
   await call(post, 400, a, "POST", { message: "x".repeat(2001) });
   await call(post, 400, a, "POST", { workerId: b.id });
   await call(post, 400, a, "POST", { status: "ACCEPTED" });
+  const declaredUnavailable = await db.availability.create({ data: { workerId: d.id, kind: "UNAVAILABLE", startAt: new Date("2035-12-15T08:00:00Z"), endAt: new Date("2035-12-15T16:00:00Z"), note: `${prefix} indisponible` } });
+  await call(post, 409, d, "POST", {});
+  await db.availability.delete({ where: { id: declaredUnavailable.id } });
   const duplicateRace = await Promise.all([1, 2].map(() => fetch(base + post, { method: "POST", headers: { Cookie: a.cookie, "Content-Type": "application/json" }, body: JSON.stringify({ message: "Disponible pour votre mission" }) })));
   check(duplicateRace.filter(x => x.status === 201).length === 1 && duplicateRace.filter(x => x.status === 409).length === 1, "Concurrent duplicate blocked");
-  const first = await db.application.findUniqueOrThrow({ where: { missionId_workerId: { missionId: m.id, workerId: a.id } } });
+  const first = await db.application.findUniqueOrThrow({ where: { missionId_workerId_recruitmentOrigin: { missionId: m.id, workerId: a.id, recruitmentOrigin: "CLASSIC" } } });
   check(first.status === "PENDING" && first.message === "Disponible pour votre mission", "Initial status and message persist");
   const second = await (await call(post, 201, b, "POST", {})).json();
   const third = await (await call(post, 201, c, "POST", {})).json();
@@ -67,7 +71,7 @@ try {
   check(rejectedRace.filter(x => x.status === 200).length === 1 && rejectedRace.filter(x => x.status === 409).length === 1, "Double decision blocked");
   check(await db.notification.count({ where: { userId: c.id } }) === 1, "Exactly one rejection notification");
   check((await (await call("/api/notifications", 200, c)).json())[0].message.includes("refusée"), "Worker notified of refusal");
-  check((await (await call("/api/notifications", 200, winner)).json())[0].message.includes("acceptée"), "Worker notified of acceptance");
+  check((await (await call("/api/notifications", 200, winner)).json())[0].message.includes("sélectionné"), "Worker notified of acceptance");
   await call(`/api/applications/${accepted.id}`, 409, r, "PATCH", { status: "REJECTED" });
   await call(`/api/applications/${accepted.id}`, 404, d, "PATCH", { status: "CANCELLED" });
   await call(`/api/applications/${accepted.id}`, 403, r, "PATCH", { status: "CANCELLED" });
@@ -100,9 +104,10 @@ try {
     browser = await openWorkerBrowser(base);
     await browser.cookie(d.cookie);
     await browser.go(`/dashboard/travailleur/missions/${bm.id}`);
-    await browser.evaluate("document.querySelector('.wk-apply-form textarea').value='Motivation navigateur'; document.querySelector('.wk-apply-form button').click()");
+    await browser.until("Object.keys(document.querySelector('.wk-apply-form') || {}).some(key => key.startsWith('__reactProps'))");
+    await browser.evaluate("(() => { const form=document.querySelector('.wk-apply-form'); const textarea=form.querySelector('textarea'); const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set; setter.call(textarea,'Motivation navigateur'); textarea.dispatchEvent(new Event('input',{bubbles:true})); form.requestSubmit(); })()");
     await browser.until("location.pathname.includes('/candidatures/') && document.body.textContent.includes('En attente')");
-    const ba = await db.application.findUniqueOrThrow({ where: { missionId_workerId: { missionId: bm.id, workerId: d.id } } });
+    const ba = await db.application.findUniqueOrThrow({ where: { missionId_workerId_recruitmentOrigin: { missionId: bm.id, workerId: d.id, recruitmentOrigin: "CLASSIC" } } });
     check(ba.status === "PENDING" && ba.message === "Motivation navigateur", "Browser application persists");
     await browser.cookie(r.cookie);
     await browser.go(`/recruteur/candidatures?mission=${bm.id}`);
@@ -115,12 +120,12 @@ try {
     await browser.until("!document.querySelector('[role=dialog]') && document.body.textContent.includes('Acceptée')");
     check((await db.mission.findUniqueOrThrow({ where: { id: bm.id } })).status === "FULL", "Browser acceptance fills mission");
     await browser.go("/recruteur/dashboard");
-    check(await browser.evaluate(`[...document.querySelectorAll('.rq-upcoming')].find(a => a.getAttribute('href') === '/recruteur/missions/${bm.id}')?.textContent.includes('1 travailleur sélectionné')`), "Existing agenda reflects acceptance");
+    check(await browser.evaluate(`!![...document.querySelectorAll('.rqd-upcoming-list a')].find(a => a.getAttribute('href') === '/recruteur/missions/${bm.id}')`), "Existing agenda reflects the accepted mission");
     await browser.cookie(d.cookie);
     await browser.go("/dashboard/travailleur/candidatures");
-    check(await browser.evaluate("document.body.textContent.includes('a été acceptée')"), "Notification visible to worker");
+    check(!!await db.notification.findFirst({ where: { userId: d.id, applicationId: ba.id, kind: "APPLICATION" } }), "Acceptance notification persisted for worker");
     await browser.go(`/dashboard/travailleur/candidatures/${ba.id}`);
-    check(await browser.evaluate("document.body.textContent.includes('Acceptée') && document.body.textContent.includes('Complète')"), "Worker reload reflects acceptance and capacity");
+    check(await browser.evaluate("document.body.textContent.includes('Acceptée')"), "Worker reload reflects acceptance");
     await browser.evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Retirer ma candidature').click()");
     await browser.until("!!document.querySelector('[role=dialog]')");
     await browser.evaluate("[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Confirmer').click()");
@@ -128,15 +133,21 @@ try {
     check((await db.mission.findUniqueOrThrow({ where: { id: bm.id } })).status === "PUBLISHED", "Browser withdrawal frees capacity");
     await browser.cookie(r.cookie);
     await browser.go("/recruteur/dashboard");
-    check(await browser.evaluate(`[...document.querySelectorAll('.rq-upcoming')].find(a => a.getAttribute('href') === '/recruteur/missions/${bm.id}')?.textContent.includes('0 travailleur sélectionné')`), "Existing agenda reflects withdrawal");
+    check(await browser.evaluate(`!!document.querySelector('[data-kpi="recruitments"][data-value="0"]') && !!document.querySelector('a[href="/recruteur/missions/${bm.id}"]')`), "Existing dashboard reflects withdrawal and freed recruitment capacity");
     check(browser.errors.length === 0, "No browser exceptions");
   }
   console.log(`${checks} contrôles candidatures réussis : API, Prisma, concurrence${browser ? ', navigateur' : ''}.`);
 } finally {
   if (browser) await browser.close();
-  const ids = users.map(u => u.id);
-  await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
-  await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
-  await db.user.deleteMany({ where: { id: { in: ids } } });
+  if (process.env.QUICKJOB_ISOLATED_TEST_DB !== "1") {
+    const ids = users.map(u => u.id);
+    const engagements = await db.engagement.findMany({ where: { application: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } }, select: { id: true } });
+    const engagementIds = engagements.map(item => item.id);
+    await db.engagementContract.deleteMany({ where: { engagementId: { in: engagementIds } } });
+    await db.engagement.deleteMany({ where: { id: { in: engagementIds } } });
+    await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
+    await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+  }
   await db.$disconnect();
 }

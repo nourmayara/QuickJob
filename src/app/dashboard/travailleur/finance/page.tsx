@@ -1,13 +1,13 @@
 import { requirePageRole } from "@/lib/authorization";
-import ContractList from "@/components/finance/ContractList";
 import { PageHeading } from "@/components/recruiter/ui";
-import FinancialOverview from "@/components/finance/FinancialOverview";
+import FinanceWorkspace from "@/components/finance/FinanceWorkspace";
+import DashboardAutoRefresh from "@/components/DashboardAutoRefresh";
 
 export default async function WorkerFinancePage() {
   const worker = await requirePageRole(["TRAVAILLEUR"]);
-  return <>
-    <PageHeading title="Mes gains et contrats" description="Consultez les conditions de vos engagements." />
-    <FinancialOverview role="TRAVAILLEUR" userId={worker.id} />
-    <ContractList role="TRAVAILLEUR" userId={worker.id} />
-  </>;
+  return <div className="qf-page">
+    <DashboardAutoRefresh />
+    <PageHeading title="Mes gains et contrats" description="Suivez vos gains, consultez vos contrats et gérez vos engagements de mission." />
+    <FinanceWorkspace role="TRAVAILLEUR" userId={worker.id} />
+  </div>;
 }

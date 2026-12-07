@@ -60,7 +60,7 @@ async function recruiterCheck(actor) {
   kpi(page, "active", rows.filter(m => active.includes(m.status)).length);
   kpi(page, "completed", rows.filter(m => m.status === "COMPLETED").length);
   kpi(page, "applications", rows.reduce((n, m) => n + m.applications.length, 0));
-  kpi(page, "selected", new Set(rows.filter(m => active.includes(m.status)).flatMap(m => m.applications.filter(a => a.status === "ACCEPTED").map(a => a.workerId))).size);
+  kpi(page, "recruitments", rows.reduce((count, mission) => count + mission.applications.filter(application => application.status === "ACCEPTED").length, 0));
   return page;
 }
 async function workerCheck(actor, upcoming) {
@@ -79,11 +79,12 @@ async function workerCheck(actor, upcoming) {
 try {
   const r = await account("Recruiter", "RECRUTEUR"), emptyRecruiter = await account("EmptyRecruiter", "RECRUTEUR"), pending = await account("PendingRecruiter", "RECRUTEUR", false);
   const a = await account("Amira", "TRAVAILLEUR"), empty = await account("EmptyWorker", "TRAVAILLEUR"), c = await account("CancelledWorker", "TRAVAILLEUR"), admin = await account("Admin", "TRAVAILLEUR");
+  await db.availability.create({ data: { workerId: a.id, kind: "AVAILABLE", startAt: new Date("2038-12-15T08:00:00Z"), endAt: new Date("2038-12-15T12:00:00Z"), note: prefix } });
   await db.user.update({ where: { id: admin.id }, data: { role: "ADMIN" } });
   for (const [actor, code] of [[null, 401], [a, 403], [r, 403]]) await call("/api/admin/statistics", code, actor);
   for (const [path, actor] of [["/dashboard/administrateur", a], ["/dashboard/administrateur", r], ["/recruteur/dashboard", a], ["/dashboard/travailleur", r], ["/recruteur/dashboard", pending], ["/dashboard/travailleur", null]]) await call(path, 307, actor);
   const emptyPage = await workerCheck(empty, 0); check(emptyPage.includes("Aucun avis") && emptyPage.includes("Aucune mission confirmée à venir"), "Empty worker states");
-  const emptyR = await recruiterCheck(emptyRecruiter); check(emptyR.includes("Aucune mission à venir"), "Empty recruiter agenda");
+  const emptyR = await recruiterCheck(emptyRecruiter); check(emptyR.includes("Aucune mission planifiée pour le moment"), "Empty recruiter agenda");
   await db.user.update({ where: { id: a.id }, data: { city: "Tunis" } });
   const published = await (await call("/api/missions", 201, r, "POST", mission)).json();
   async function fixture(label, status, date, pay, applicationStatus, worker = a) {
@@ -104,17 +105,16 @@ try {
   for (let i = 0; i < 12; i++) await db.mission.create({ data: { title: `${prefix}Répartition ${i}`, description: "Fixture de statistiques", recruiterId: r.id, status: "DRAFT", category: i === 0 ? null : `${prefix}cat-${i}`, city: i === 0 ? null : `${prefix}ville-${i}` } });
   let workerPage = await workerCheck(a, 2);
   check(workerPage.includes("140,25") && workerPage.includes("1 montant(s) non renseigné(s)"), "Declared remuneration excludes cancellations and explains unknown amounts");
-  check(workerPage.includes("Missions près de Tunis"), "Simple city-based recommendations");
+  check(workerPage.includes("Missions recommandées pour vous"), "ML recommendation section");
   await recruiterCheck(r); await adminCheck(admin);
   const app = await (await call(`/api/missions/${published.id}/applications`, 201, a, "POST", {})).json();
   workerPage = await workerCheck(a, 2); kpi(workerPage, "pending", 1);
   await recruiterCheck(r);
   await call(`/api/applications/${app.id}`, 200, r, "PATCH", { status: "ACCEPTED" });
-  await workerCheck(a, 3); const recruitedPage = await recruiterCheck(r); kpi(recruitedPage, "selected", 1);
-  // Simulate the passage of time for this test fixture before completing it.
-  await db.mission.update({ where: { id: published.id }, data: { date: new Date("2020-01-13T00:00:00Z") } });
-  await call(`/api/missions/${published.id}`, 200, r, "PATCH", { status: "CLOSED" });
-  await call(`/api/missions/${published.id}`, 200, r, "PATCH", { status: "COMPLETED" });
+  await workerCheck(a, 3); const recruitedPage = await recruiterCheck(r); kpi(recruitedPage, "recruitments", await db.application.count({ where: { mission: { recruiterId: r.id }, status: "ACCEPTED" } }));
+  // This is a dashboard fixture: contracts correctly freeze API edits, so the
+  // terminal historical state is installed directly instead of weakening that rule.
+  await db.mission.update({ where: { id: published.id }, data: { date: new Date("2020-01-13T00:00:00Z"), status: "COMPLETED" } });
   const finishedPage = await workerCheck(a, 2); kpi(finishedPage, "completed", 3); kpi(finishedPage, "declaredPay", 230.25);
   await call(`/api/missions/${upcoming.id}`, 200, r, "PATCH", { status: "CANCELLED" });
   await workerCheck(a, 1); await recruiterCheck(r); await adminCheck(admin);
@@ -129,8 +129,13 @@ try {
       await browser.cookie(actor.cookie); await browser.go(path);
       for (const width of [1440, 900, 390]) {
         await browser.cdp("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: width < 760 });
-        if (width < 760) await browser.until("document.querySelector('.rq-sidebar').getBoundingClientRect().right <= 1");
+        if (width < 760) {
+          await browser.until("document.querySelector('.rq-sidebar').getBoundingClientRect().right <= 1");
+          await browser.evaluate("document.querySelector('.rq-menu').click()");
+          await browser.until("document.querySelector('.rq-sidebar').classList.contains('is-open')");
+        }
         check(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), `Responsive ${path} at ${width}`);
+        check(await browser.evaluate(`(() => { const sidebar=document.querySelector('.rq-sidebar'), nav=sidebar.querySelector(':scope>nav'), logout=sidebar.querySelector('.rq-sidebar-bottom .button'), sideRect=sidebar.getBoundingClientRect(), logoutRect=logout.getBoundingClientRect(); return !sidebar.querySelector('.rq-account') && getComputedStyle(nav).overflowY==='auto' && logoutRect.top>=sideRect.top && logoutRect.bottom<=sideRect.bottom && logoutRect.width>0 && logoutRect.height>0; })()`), `Sidebar logout visible ${path} at ${width}`);
       }
     }
     check(await browser.evaluate("document.querySelectorAll('.qa-stat-chart').length===4"), "Four real-data Admin charts rendered");
@@ -140,6 +145,12 @@ try {
 } finally {
   if (browser) await browser.close();
   const ids = users.map(u => u.id);
+  const applicationIds = (await db.application.findMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] }, select: { id: true } })).map(row => row.id);
+  const engagementIds = (await db.engagement.findMany({ where: { application: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } }, select: { id: true } })).map(row => row.id);
+  await db.notification.deleteMany({ where: { OR: [{ userId: { in: ids } }, { applicationId: { in: applicationIds } }] } });
+  await db.review.deleteMany({ where: { OR: [{ authorId: { in: ids } }, { recipientId: { in: ids } }] } });
+  await db.engagementContract.deleteMany({ where: { engagementId: { in: engagementIds } } });
+  await db.engagement.deleteMany({ where: { id: { in: engagementIds } } });
   await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
   await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
   await db.user.deleteMany({ where: { id: { in: ids } } });

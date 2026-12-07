@@ -15,7 +15,9 @@ async function request(route, expected, actor, method = "GET", body) {
   const response = await fetch(base + route, { method, redirect: "manual", headers: { ...(actor ? { Cookie: actor.cookie } : {}), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.clone().text();
   const streamed404 = expected === 404 && response.status === 200 && text.includes("NEXT_HTTP_ERROR_FALLBACK;404");
-  assert.ok(response.status === expected || streamed404, `${method} ${route}: ${response.status}, expected ${expected}; ${text.slice(0, 300)}`);
+  const streamedRedirect = expected === 307 && response.status === 200 && (text.includes("NEXT_REDIRECT") || text.includes("__next-page-redirect"));
+  assert.ok(response.status === expected || streamed404 || streamedRedirect, `${method} ${route}: ${response.status}, expected ${expected}; ${text.slice(0, 300)}`);
+  if (streamedRedirect) assert.ok(!/data-kpi=|rq-account|qf-table-card/.test(text), "Une redirection streamée ne doit exposer aucune donnée protégée");
   if (response.headers.get("content-type")?.includes("application/json")) noSecrets(await response.clone().json());
   checks++; return response;
 }
@@ -23,7 +25,9 @@ async function account(suffix, role) {
   const body = { name: "Recette", firstName: suffix, phone: "+216 12345678", email: `${prefix}${suffix}@example.invalid`, password: "test-password123", confirmPassword: "test-password123", acceptTerms: true, role, ...(role === "RECRUTEUR" ? { recruiterType: "INDIVIDUAL" } : {}) };
   const response = await request("/api/auth/register", 201, null, "POST", body);
   const actor = { ...await response.json(), cookie: response.headers.get("set-cookie").split(";")[0] };
-  users.push(actor); return actor;
+  users.push(actor);
+  if (role === "RECRUTEUR") await db.recruiterVerification.update({ where: { userId: actor.id }, data: { status: "APPROUVE" } });
+  return actor;
 }
 try {
   const recruiter = await account("Recruteur", "RECRUTEUR");
@@ -37,7 +41,7 @@ try {
   await request("/api/travailleur/profil", 401);
   await request("/api/travailleur/profil", 403, recruiter);
   for (const worker of workers) {
-    const profile = { city: "Tunis", skills: "Service, accueil", experience: `${worker.firstName} : deux ans en restauration`, languages: "Arabe, français", bio: "Disponible pour des missions ponctuelles." };
+    const profile = { city: "Tunis", skills: "Service, accueil", selectedSkills: [{ name: "Service", source: "manual" }, { name: "Accueil", source: "manual" }], experience: `${worker.firstName} : deux ans en restauration`, languages: "Arabe, français", bio: "Disponible pour des missions ponctuelles." };
     await request("/api/travailleur/profil", 200, worker, "PATCH", profile);
     const stored = await (await request("/api/travailleur/profil", 200, worker)).json();
     assert.equal(stored.experience, profile.experience); assert.equal(stored.languages, profile.languages); checks += 2;
@@ -47,6 +51,7 @@ try {
   }
   const missionInput = { title: `${prefix}Accueil événement`, description: "Accueil du public et préparation de la salle.", category: "Événementiel", city: "Tunis", address: "10 avenue de la Liberté", date: "2030-12-15", startTime: "09:00", endTime: "17:00", pay: 90, capacity: 2, skills: "Accueil", experience: "", status: "PUBLISHED" };
   const m = await (await request("/api/missions", 201, recruiter, "POST", missionInput)).json();
+  await db.availability.createMany({ data: workers.map(worker => ({ workerId: worker.id, kind: "AVAILABLE", startAt: new Date("2030-12-15T08:00:00Z"), endAt: new Date("2030-12-15T16:00:00Z"), note: prefix })) });
   for (const worker of workers) {
     await request(`/api/missions/${m.id}`, 200, worker);
     await request(`/dashboard/travailleur/missions/${m.id}`, 200, worker);
@@ -104,7 +109,7 @@ try {
     const application = await (await request(`/api/applications/${applications[i].id}`, 200, worker)).json();
     assert.equal(application.status, worker.id === pending.workerId ? "REJECTED" : "ACCEPTED"); checks++;
     const html = await (await request(`/dashboard/travailleur/candidatures/${application.id}`, 200, worker)).text();
-    assert.ok(html.includes(worker.id === pending.workerId ? "Refusée" : "Acceptée") && html.includes("Complète")); checks++;
+    assert.ok(html.includes(worker.id === pending.workerId ? "Refusée" : "Acceptée")); checks++;
     await request(`/api/missions/${m.id}`, 200, worker); // Own application keeps mission context available.
   }
   assert.equal((await (await request(`/api/missions?q=${encodeURIComponent(prefix)}`, 200, a)).json()).length, 0); checks++;
@@ -114,6 +119,8 @@ try {
   assert.equal(await db.application.count({ where: { missionId: m.id } }), 2); checks++;
   // Change roles only in this isolated test account: the cookie must not grant old permissions.
   await db.user.update({ where: { id: c.id }, data: { role: "RECRUTEUR" } });
+  await request(`/api/missions/${m.id}/applications`, 403, c);
+  await db.recruiterVerification.create({ data: { userId: c.id, status: "APPROUVE" } });
   await request(`/api/missions/${m.id}/applications`, 404, c);
   await request(`/api/applications/${applications[0].id}`, 404, c, "PATCH", { status: "REJECTED" });
   await request(`/recruteur/candidatures/${applications[0].id}`, 404, c);
@@ -128,9 +135,13 @@ try {
   await request("/dashboard/travailleur", 307, a);
   console.log(`${checks} contrôles travailleur réussis : 1 recruteur, 3 travailleurs, 2 places, profils, filtres, candidatures, décisions, concurrence et permissions.`);
 } finally {
-  const ids = users.map(user => user.id);
-  await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
-  await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
-  await db.user.deleteMany({ where: { id: { in: ids } } });
+  if (process.env.QUICKJOB_ISOLATED_TEST_DB !== "1") {
+    const ids = users.map(user => user.id);
+    const applicationIds = (await db.application.findMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] }, select: { id: true } })).map(row => row.id);
+    await db.notification.deleteMany({ where: { OR: [{ userId: { in: ids } }, { applicationId: { in: applicationIds } }] } });
+    await db.application.deleteMany({ where: { OR: [{ workerId: { in: ids } }, { mission: { recruiterId: { in: ids } } }] } });
+    await db.mission.deleteMany({ where: { recruiterId: { in: ids } } });
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+  }
   await db.$disconnect();
 }

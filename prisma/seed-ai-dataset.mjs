@@ -151,7 +151,7 @@ export async function seedAiDataset({ confirmDev = false } = {}) {
       for(const data of appData) await tx.application.create({data});
       if(createdMissions[0]) {
         const cancelled=await tx.application.findFirst({where:{missionId:createdMissions[0].id,status:"CANCELLED",cancelledFromStatus:"ACCEPTED"}}),candidate=await tx.application.findFirst({where:{missionId:createdMissions[0].id,status:"PENDING"}});
-        if(cancelled&&candidate) await tx.replacementOffer.create({data:{missionId:createdMissions[0].id,cancelledApplicationId:cancelled.id,applicationId:candidate.id,status:"PENDING",createdApplication:false,expiresAt:new Date(Date.now()+2*day)}});
+        if(cancelled&&candidate) await tx.replacementOffer.create({data:{missionId:createdMissions[0].id,cancelledApplicationId:cancelled.id,workerId:candidate.workerId,applicationId:candidate.id,status:"PENDING",createdApplication:false,expiresAt:new Date(Date.now()+2*day)}});
       }
       const markerOwner=createdRecruiters[0]??approvedRecruiters[0];
       await tx.notification.create({data:{userId:markerOwner.id,kind:"ACCOUNT",message:marker,readAt:new Date()}});

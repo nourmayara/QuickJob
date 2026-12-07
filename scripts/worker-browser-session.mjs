@@ -15,7 +15,8 @@ export async function openWorkerBrowser(base) {
   function cdp(method, params = {}) {
     return new Promise((resolve, reject) => {
       const id = ++counter;
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 15000);
+      const timeout = method === "Page.navigate" ? 60_000 : 15_000;
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, timeout);
       pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
       socket.send(JSON.stringify({ id, method, params }));
     });
@@ -36,7 +37,12 @@ export async function openWorkerBrowser(base) {
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
     socket.onmessage = event => {
       const message = JSON.parse(event.data);
-      if (pending.has(message.id)) { const p = pending.get(message.id); pending.delete(message.id); message.error ? p.reject(new Error(message.error.message)) : p.resolve(message.result); }
+      if (pending.has(message.id)) {
+        const p = pending.get(message.id);
+        pending.delete(message.id);
+        if (message.error) p.reject(new Error(message.error.message));
+        else p.resolve(message.result);
+      }
       if (message.method === "Runtime.exceptionThrown") errors.push(message.params.exceptionDetails.text);
     };
     await cdp("Page.enable"); await cdp("Runtime.enable"); await cdp("Network.enable");
@@ -48,7 +54,7 @@ export async function openWorkerBrowser(base) {
   }
   async function until(expression) {
     for (let i = 0; i < 150; i++) { if (await evaluate(expression)) return; await delay(100); }
-    const diagnostic = await evaluate("JSON.stringify({path:location.pathname,heading:document.querySelector('h1')?.textContent,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent),invalid:[...document.querySelectorAll('form input,form textarea,form select')].filter(e=>!e.validity.valid).map(e=>e.name)})");
+    const diagnostic = await evaluate("(()=>{const history=document.querySelector('.qj-message-history');const metrics=element=>element?{className:element.className,scrollHeight:element.scrollHeight,clientHeight:element.clientHeight,scrollTop:element.scrollTop,height:getComputedStyle(element).height,minHeight:getComputedStyle(element).minHeight,overflow:getComputedStyle(element).overflow}:null;return JSON.stringify({path:location.pathname,heading:document.querySelector('h1')?.textContent,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent),invalid:[...document.querySelectorAll('form input,form textarea,form select')].filter(e=>!e.validity.valid).map(e=>e.name),scroll:[metrics(history),metrics(history?.parentElement),metrics(history?.parentElement?.parentElement),metrics(history?.parentElement?.parentElement?.parentElement)]})})()");
     throw new Error(`Browser condition failed: ${expression}; ${diagnostic}`);
   }
   async function go(route) {

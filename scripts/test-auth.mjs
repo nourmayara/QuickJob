@@ -12,9 +12,21 @@ async function request(path, method = "GET", body, authenticated = false) {
   if (path === "/api/auth/register" && body) body = { firstName: "Alice", phone: "+216 12345678", confirmPassword: body.password, acceptTerms: true, ...body };
   return fetch(base + path, { method, redirect: "manual", headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(authenticated ? { Cookie: cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
 }
+async function assertRedirect(response, expectedPath) {
+  if ([307, 308].includes(response.status)) {
+    const location = response.headers.get("location");
+    assert.ok(location, "En-tete Location absent");
+    assert.equal(new URL(location, base).pathname, expectedPath);
+    return;
+  }
+  const text = await response.clone().text();
+  assert.equal(response.status, 200, `Redirection attendue vers ${expectedPath}`);
+  assert.ok(text.includes("NEXT_REDIRECT") || text.includes("__next-page-redirect") || /<meta[^>]+http-equiv=["']?refresh/i.test(text), "Signal de redirection streamee Next absent");
+  assert.ok(text.includes(expectedPath), `Destination streamee absente: ${expectedPath}`);
+}
 try {
   for (const path of ["/", "/login", "/register"]) assert.equal((await request(path)).status, 200);
-  assert.equal((await request("/dashboard")).status, 307);
+  await assertRedirect(await request("/dashboard"), "/login");
   assert.equal((await request("/api/auth/me")).status, 401);
   assert.equal((await request("/api/auth/register", "POST", { name: "A", email, password: "court" })).status, 400);
   const malformed = await fetch(base + "/api/auth/login", { method: "POST", body: "{" });
@@ -30,10 +42,10 @@ try {
   assert.notEqual(stored.password, "motdepasse123"); assert.equal(await bcrypt.compare("motdepasse123", stored.password), true);
   const me = await request("/api/auth/me", "GET", undefined, true); assert.equal(me.status, 200); assert.equal("password" in await me.json(), false);
   const roleRedirect = await request("/dashboard", "GET", undefined, true);
-  assert.equal(roleRedirect.status, 307); assert.match(roleRedirect.headers.get("location"), /dashboard\/travailleur/);
+  await assertRedirect(roleRedirect, "/dashboard/travailleur");
   assert.equal((await request("/dashboard/travailleur", "GET", undefined, true)).status, 200);
-  assert.equal((await request("/dashboard/administrateur", "GET", undefined, true)).status, 307);
-  const loginPage = await request("/login", "GET", undefined, true); assert.equal(loginPage.status, 307); assert.match(loginPage.headers.get("location"), /dashboard/);
+  await assertRedirect(await request("/dashboard/administrateur", "GET", undefined, true), "/dashboard/travailleur");
+  await assertRedirect(await request("/login", "GET", undefined, true), "/dashboard");
   assert.equal((await request("/api/auth/register", "POST", { name: "Alice", email, password: "motdepasse123" })).status, 409);
   const wrong = await request("/api/auth/login", "POST", { email, password: "faux" });
   const unknown = await request("/api/auth/login", "POST", { email: "absent-" + email, password: "faux" });
@@ -51,7 +63,8 @@ try {
     assert.equal((await roleLogin.json()).role, role);
     cookie = roleLogin.headers.get("set-cookie").split(";")[0];
     assert.equal((await request(path, "GET", undefined, true)).status, 200);
-    assert.equal((await request("/dashboard/travailleur", "GET", undefined, true)).status, 307);
+    const protectedRedirect = role === "RECRUTEUR" ? "/recruteur/en-attente" : path;
+    await assertRedirect(await request("/dashboard/travailleur", "GET", undefined, true), protectedRedirect);
   }
   await prisma.user.delete({ where: { email } });
   const recruiter = await request("/api/auth/register", "POST", { name: "Entreprise", email, password: "motdepasse123", role: "RECRUTEUR", recruiterType: "COMPANY", companyName: "QuickJob test" });
@@ -64,7 +77,7 @@ try {
   cookie = login.headers.get("set-cookie").split(";")[0];
   await prisma.user.delete({ where: { email } });
   assert.equal((await request("/api/auth/me", "GET", undefined, true)).status, 401);
-  const dashboard = await request("/dashboard", "GET", undefined, true); assert.equal(dashboard.status, 307); assert.match(dashboard.headers.get("location"), /session-expired/);
+  await assertRedirect(await request("/dashboard", "GET", undefined, true), "/api/auth/session-expired");
   console.log("Recette réussie : validation, inscription, hash, doublon, connexion, cookies, redirections, déconnexion, JWT invalide/expiré et compte supprimé.");
 } finally {
   await prisma.user.deleteMany({ where: { email } });

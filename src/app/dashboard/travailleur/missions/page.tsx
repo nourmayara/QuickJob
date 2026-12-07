@@ -10,6 +10,7 @@ import { recommendMissionsForWorker } from "@/lib/matching-service";
 import AutoFilterForm from "@/components/filters/AutoFilterForm";
 import Icon from "@/components/recruiter/Icon";
 import "./missions-marketplace.css";
+import MlRecoveryRefresh from "@/components/MlRecoveryRefresh";
 
 export default async function WorkerMissionsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requirePageRole(["TRAVAILLEUR"]);
@@ -21,7 +22,7 @@ export default async function WorkerMissionsPage({ searchParams }: { searchParam
   if (input.category && !categories.includes(input.category)) categories.push(input.category);
   const where = workerSearchWhere(input);
   const [missions, count] = tab === "all" && parsed.success ? await Promise.all([
-    prisma.mission.findMany({ where, include: workerMissionInclude(user.id), orderBy: { createdAt: "desc" }, take: 12, skip: (input.page - 1) * 12 }),
+    prisma.mission.findMany({ where, include: workerMissionInclude(user.id), orderBy: [{ date: "desc" }, { startTime: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: 12, skip: (input.page - 1) * 12 }),
     prisma.mission.count({ where }),
   ]) : [[], 0];
   const recommendations = tab === "recommended" ? await recommendMissionsForWorker(user.id, 20) : [];
@@ -50,6 +51,8 @@ export default async function WorkerMissionsPage({ searchParams }: { searchParam
       </section>
     </div> : <section className="wk-recommended-tab" aria-labelledby="recommended-tab-title">
       <div className="wk-marketplace-count"><span>SÉLECTION IA PERSONNALISÉE</span><strong id="recommended-tab-title">{recommendations.length} mission{recommendations.length > 1 ? "s" : ""} recommandée{recommendations.length > 1 ? "s" : ""}</strong></div>
+      <MlRecoveryRefresh active={Boolean(recommendations.mlUnavailable) && recommendations.mlStatus !== "disabled"} />
+      {recommendations.mlUnavailable && <p className="rq-notice">{recommendations.mlStatus === "disabled" ? "Les recommandations personnalisées ne sont pas activées. Toutes les missions restent accessibles." : recommendations.mlStatus === "loading" ? "Les modèles de recommandation sont en cours de chargement. Les résultats apparaîtront automatiquement." : "Le service de recommandations est temporairement indisponible. La reconnexion est automatique et toutes les missions restent accessibles."}</p>}
       {recommendations.length ? <div className="wk-missions-grid wk-compact-mission-grid">{recommendations.map(m => <MissionCard key={m.id} mission={m} match={m.match} compact />)}</div> : <div className="rq-panel"><EmptyState icon="search" title="Aucune recommandation compatible">Ajoutez vos compétences et disponibilités pour améliorer le matching.</EmptyState></div>}
     </section>}
   </>;

@@ -1,20 +1,22 @@
 .dialog {
   position: fixed;
   inset: 0;
-  width: min(48rem, calc(100% - 2rem));
+  width: min(54rem, calc(100% - 2rem));
   max-height: calc(100dvh - 2rem);
   margin: auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--color-border, #ddd6fe);
-  border-radius: var(--radius-card, 1rem);
-  background: var(--color-surface, white);
-  color: var(--color-text, #1e293b);
-  box-shadow: var(--shadow-dialog, 0 24px 60px rgb(25 55 96 / 25%));
+  border: 1px solid #ffffffea;
+  border-radius: 25px;
+  background: linear-gradient(145deg,#fbfdffed,#edf5fff2);
+  color: #102968;
+  box-shadow: 0 28px 80px rgb(16 49 99 / 34%), inset 0 1px 0 #fff;
+  backdrop-filter: blur(22px);
 }
 
 .dialog::backdrop {
-  background: rgb(25 55 96 / 38%);
+  background: rgb(16 42 86 / 42%);
+  backdrop-filter: blur(7px);
 }
 
 :global(html):has(.dialog[open]),
@@ -39,7 +41,8 @@
 .header {
   align-items: flex-start;
   justify-content: space-between;
-  border-bottom: 1px solid var(--color-border, #ddd6fe);
+  border-bottom: 1px solid #d0def0;
+  background: linear-gradient(110deg,#ffffffb8,#eaf3ff9c);
 }
 
 .close {
@@ -65,5 +68,7 @@
 .footer {
   flex-wrap: wrap;
   justify-content: flex-end;
-  border-top: 1px solid var(--color-border, #ddd6fe);
+  border-top: 1px solid #d0def0;
+  background:#f8fbffdb;
+  box-shadow:0 -8px 18px #244f8910;
 }
