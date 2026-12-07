@@ -11,7 +11,7 @@ const prisma =
     ? new PrismaClient({ adapter: new PrismaLibSQL({
         url: requireEnvironment("TURSO_DATABASE_URL"),
         authToken: requireEnvironment("TURSO_AUTH_TOKEN"),
-      }) })
+      }, { timestampFormat: "unixepoch-ms" }) })
     : new PrismaClient());
 
 if (process.env.NODE_ENV !== "production") {
