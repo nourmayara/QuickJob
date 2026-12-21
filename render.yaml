@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: quickjob-ml2
+    runtime: docker
+    plan: free
+    dockerfilePath: ./ml-service/deploy/model2/Dockerfile
+    dockerContext: .
+    healthCheckPath: /ready
+    envVars:
+      - key: ML1_ENABLED
+        value: "false"
+      - key: ML2_ENABLED
+        value: "true"
+      - key: ML2_ENCODER_BACKEND
+        value: granite_onnx
+      - key: ML_INTERNAL_API_KEY
+        sync: false
+      - key: ML_MAX_REQUEST_BYTES
+        value: "1000000"
+      - key: ML_MAX_TOP_K
+        value: "20"

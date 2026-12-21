@@ -11,6 +11,10 @@ const inflight = new Map<string, Promise<unknown>>();
 const serviceUrl = () => (process.env.ML_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 const retryDelays = [0, 350, 900] as const;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const matchingTimeoutMs = () => {
+  const configured = Number(process.env.ML_REQUEST_TIMEOUT_MS || "60000");
+  return Number.isFinite(configured) ? Math.min(Math.max(Math.trunc(configured), 15_000), 120_000) : 60_000;
+};
 
 async function request<T>(path: string, schema: ZodType<T>, init: RequestInit = {}, timeoutMs = 8_000): Promise<T> {
   const apiKey = process.env.ML_INTERNAL_API_KEY?.trim();
@@ -69,17 +73,17 @@ export async function extractSkills(text: string, topK = 12) {
 export async function matchMissions(worker: MlWorker, missions: MlMission[], topK: number) {
   if (!ml2Enabled()) throw new MlServiceError("configuration", "ML 2 désactivé par configuration");
   const payload = z.object({ worker: mlWorkerSchema, missions: z.array(mlMissionSchema).max(500), top_k: z.number().int().min(1).max(20) }).parse({ worker, missions, top_k: Math.min(Math.max(topK, 1), 20) });
-  return request("/api/v1/matching/missions", matchingResponseSchema, { method: "POST", body: JSON.stringify(payload) }, 15_000);
+  return request("/api/v1/matching/missions", matchingResponseSchema, { method: "POST", body: JSON.stringify(payload) }, matchingTimeoutMs());
 }
 export async function matchCandidates(mission: MlMission, candidates: MlWorker[], topK: number) {
   if (!ml2Enabled()) throw new MlServiceError("configuration", "ML 2 désactivé par configuration");
   const payload = z.object({ mission: mlMissionSchema, candidates: z.array(mlWorkerSchema).max(500), top_k: z.number().int().min(1).max(20) }).parse({ mission, candidates, top_k: Math.min(Math.max(topK, 1), 20) });
-  return request("/api/v1/matching/candidates", matchingResponseSchema, { method: "POST", body: JSON.stringify(payload) }, 15_000);
+  return request("/api/v1/matching/candidates", matchingResponseSchema, { method: "POST", body: JSON.stringify(payload) }, matchingTimeoutMs());
 }
 export async function matchReplacements(mission: MlMission, candidates: MlWorker[], cancelledWorkerId: string, topK: number) {
   if (!ml2Enabled()) throw new MlServiceError("configuration", "ML 2 désactivé par configuration");
   const payload = z.object({ mission: mlMissionSchema, candidates: z.array(mlWorkerSchema).max(500), cancelled_worker_id: z.string().min(1).max(128), top_k: z.number().int().min(1).max(20) }).parse({ mission, candidates, cancelled_worker_id: cancelledWorkerId, top_k: Math.min(Math.max(topK, 1), 20) });
-  return request("/api/v1/matching/replacements", matchingResponseSchema, { method: "POST", body: JSON.stringify(payload) }, 15_000);
+  return request("/api/v1/matching/replacements", matchingResponseSchema, { method: "POST", body: JSON.stringify(payload) }, matchingTimeoutMs());
 }
 
 export function logMlFailure(scope: string, error: unknown) {

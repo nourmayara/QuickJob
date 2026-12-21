@@ -1,0 +1,17 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/opt/huggingface ML1_ENABLED=false ML2_ENABLED=true \
+    ML2_ENCODER_BACKEND=sentence_transformer ML_HOST=0.0.0.0 ML_PORT=8080
+WORKDIR /srv/quickjob-ml
+COPY ml-service/deploy/model2/requirements.original.txt /tmp/requirements.txt
+RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/requirements.txt
+COPY ml-service/app/ ./app/
+COPY ml-service/training/model2/ ./training/model2/
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+RUN useradd --create-home --uid 10001 quickjob && chown -R quickjob:quickjob /srv/quickjob-ml /opt/huggingface
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=/srv/quickjob-ml/app:/srv/quickjob-ml/training/model2
+WORKDIR /srv/quickjob-ml/app
+USER quickjob
+EXPOSE 8080
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]

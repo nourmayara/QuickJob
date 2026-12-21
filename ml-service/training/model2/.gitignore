@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+tests/__pycache__/
+artifacts/semantic_embedding_cache.json
+artifacts/granite_embedding_cache.json
