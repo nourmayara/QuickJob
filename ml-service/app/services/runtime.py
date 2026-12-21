@@ -6,6 +6,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from config import Settings
+from services.memory_logging import log_memory
 
 if TYPE_CHECKING:
     from services.matching_service import MatchingService
@@ -58,6 +59,7 @@ class Runtime:
                     self.matching_service.warm_up()
                 self.load_count = 1
                 self.startup_ms = round((perf_counter() - started) * 1000, 3)
+                log_memory("model_loaded")
             except Exception as error:
                 self.load_error = type(error).__name__
                 raise
