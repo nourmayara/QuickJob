@@ -129,13 +129,14 @@ function TransactionDetails({ row, onClose, onSuccess }: {
             {refund.stripeRefundId && <div><dt>Référence du remboursement</dt><dd>{refund.stripeRefundId}</dd></div>}
           </dl> : <p>Aucun remboursement enregistré.</p>}
           {(row.disputed || (row.status === "SUCCEEDED" && (!refund || refund.status === "REQUESTED"))) &&
-            <p><a className="rq-button" href="#contrats" onClick={() => {
-              const contracts = document.getElementById("contrats");
-              if (contracts instanceof HTMLDetailsElement) {
-                contracts.open = true;
-                closeDestination.current = contracts.querySelector("summary") ?? undefined;
-              }
+            <p><a className="rq-button" href="#panel-contrats" onClick={event => {
+              event.preventDefault();
+              const contractsTab = document.getElementById("tab-contrats");
+              if (!(contractsTab instanceof HTMLButtonElement)) return;
+              sessionStorage.setItem("quickjob:finance-contract-query", `#${row.engagementId}`);
+              closeDestination.current = contractsTab;
               dialog.current?.close();
+              contractsTab.click();
             }}>Voir les actions sur les contrats</a></p>}
         </section>
       </div>

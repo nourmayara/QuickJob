@@ -112,7 +112,7 @@ export default async function ContractList({ userId, role }: { userId: number; r
             (!contract.engagement.payment.refund || contract.engagement.payment.refund.status === "REQUESTED") &&
             <RefundForm id={contract.engagement.payment.id} existingReason={contract.engagement.payment.refund?.reason} />}
         </>;
-        const search = [missionLabel, contract.reference, recruiter.firstName, recruiter.name, worker.firstName, worker.name].filter(Boolean).join(" ").toLocaleLowerCase("fr").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+        const search = [missionLabel, `#${engagement.id}`, contract.reference, recruiter.firstName, recruiter.name, worker.firstName, worker.name].filter(Boolean).join(" ").toLocaleLowerCase("fr").normalize("NFD").replace(/\p{Diacritic}/gu, "");
         const signatureStatus = status === "Signé" || status === "Accepté historiquement" ? "SIGNED" : status === "À accepter" ? "PENDING" : "EXPIRED";
         if (role === "ADMIN") return <article className={styles.contractRow} role="row" key={contract.reference} data-search={search} data-role={contract.party} data-status={signatureStatus} data-dispute={openDispute ? "OPEN" : "NONE"}>
           <div role="cell"><span className={styles.mobileLabel}>Mission et partie</span><strong className={styles.truncate}>{missionLabel}</strong><small>#{engagement.id} · {partyLabels[contract.party]}</small></div>
