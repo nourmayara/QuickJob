@@ -8,6 +8,7 @@ import StripeCheckout from "./StripeCheckout";
 import RefundForm from "./RefundForm";
 import { formatDinars } from "@/lib/financial-amounts";
 import { canCheckIn, canCheckOut, canReportCheckOutProblem, hasValidatedCheckOut } from "@/lib/engagement-attendance";
+import styles from "@/app/admin/finance/finance.module.css";
 
 const engagementLabels: Record<string, string> = {
   AWAITING_CONTRACTS: "Contrats en attente", CONFIRMED: "Confirmé", CANCELLED: "Annulé",
@@ -113,16 +114,23 @@ export default async function ContractList({ userId, role }: { userId: number; r
             (!contract.engagement.payment.refund || contract.engagement.payment.refund.status === "REQUESTED") &&
             <RefundForm id={contract.engagement.payment.id} existingReason={contract.engagement.payment.refund?.reason} />}
         </>;
-        if (role === "ADMIN") return <details className="rounded-xl border border-violet-100 p-4" key={contract.reference}>
-          <summary className="cursor-pointer">{summary}</summary>
-          <div className="my-4">{content}</div>
-          {contract.acceptedAt && <p className="mb-3 text-sm">{contract.signature ? "Signé" : "Accepté historiquement"} le {acceptedDate(contract.acceptedAt)} (Tunis)</p>}
-          {contract.signature && <Image unoptimized width={260} height={110} className="qf-saved-signature" src={`/api/finance/contracts/${contract.reference}?artifact=signature`} alt="Signature enregistrée" />}
-          <p className="mt-3 text-sm">Intégrité · {contract.contentHash || "empreinte absente"}</p>
-          {contract.auditEvents.length > 0 && <details className="mt-3"><summary>Journal d’audit ({contract.auditEvents.length})</summary><ul className="mt-2 space-y-1 text-sm">{contract.auditEvents.map(event => <li key={event.id}>{event.eventType} · {acceptedDate(event.occurredAt)}</li>)}</ul></details>}
-          <div className="flex flex-wrap gap-2">{actions}</div>
-          {engagementActions}
-        </details>;
+        if (role === "ADMIN") return <article className={styles.contractRow} role="row" key={contract.reference}>
+          <div role="cell"><span className={styles.mobileLabel}>Mission et partie</span><strong className={styles.truncate}>{missionLabel}</strong><small>#{engagement.id} · {partyLabels[contract.party]}</small></div>
+          <div role="cell"><span className={styles.mobileLabel}>Signature</span><span className={styles.contractStatus} data-status={status}>{status}</span></div>
+          <div role="cell"><span className={styles.mobileLabel}>Litige</span><span className={styles.contractStatus} data-status={openDispute ? "DISPUTED" : "CLEAR"}>{openDispute ? "Litige ouvert" : "Aucun litige"}</span></div>
+          <div role="cell"><ContractDialog mission={missionLabel} status={status} actions={actions}>
+            {content}
+            <section aria-label="Signatures"><h3>Signatures</h3>
+              {contract.acceptedAt && <p>{contract.signature ? "Signé" : "Accepté historiquement"} le {acceptedDate(contract.acceptedAt)} (Tunis)</p>}
+              {contract.signature && <Image unoptimized width={260} height={110} className="qf-saved-signature" src={`/api/finance/contracts/${contract.reference}?artifact=signature`} alt="Signature enregistrée" />}
+              <dl className={styles.signatureList}>{engagement.contracts.map(signature => { const person = signature.party === "RECRUTEUR" ? recruiter : worker; return <div key={signature.party}><dt>{partyLabels[signature.party]} · {[person.firstName, person.name].filter(Boolean).join(" ")}</dt><dd>{signature.acceptedAt ? `${signature.signature ? "Signé" : "Accepté historiquement"} le ${acceptedDate(signature.acceptedAt)}` : signatureLabel(null, engagement.status, signable)}</dd></div>; })}</dl>
+            </section>
+            <section><h3>Intégrité et journal d’audit</h3><p className={styles.hash}>Empreinte · {contract.contentHash || "absente"}</p>
+              {contract.auditEvents.length ? <ol className={styles.auditList}>{contract.auditEvents.map(event => <li key={event.id}><span />{event.eventType}<time>{acceptedDate(event.occurredAt)}</time></li>)}</ol> : <p>Aucun événement d’audit.</p>}
+            </section>
+            <section><h3>Suivi de l’engagement</h3>{engagementActions}</section>
+          </ContractDialog></div>
+        </article>;
         return <article className="rounded-xl border border-violet-100 p-4" key={contract.reference}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="min-w-0 break-words font-medium">{summary}</p>

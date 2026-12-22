@@ -145,9 +145,11 @@ function TransactionDetails({ row, onClose, onSuccess }: {
 }
 
 export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
+  const pageSize = 10;
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [attention, setAttention] = useState(false);
+  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string>();
   const [reconciliationMessage, setReconciliationMessage] = useState("");
   const trigger = useRef<HTMLButtonElement>(null);
@@ -162,20 +164,24 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
     [row.id, row.stripeIntentId, row.mission, row.recruiter, row.worker, `#${row.missionId}`]
       .some(value => value && normalize(value).includes(normalized)),
   );
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const updateFilters = (action: () => void) => { setPage(1); action(); };
 
   return <>
     <div className={styles.toolbar}>
       <label className="rq-field">Rechercher
-        <input ref={search} type="search" placeholder="Mission, personne ou référence" value={query} onChange={event => setQuery(event.target.value)} />
+        <input ref={search} type="search" placeholder="Mission, personne ou référence" value={query} onChange={event => updateFilters(() => setQuery(event.target.value))} />
       </label>
-      <label className="rq-field">Statut<select value={status} onChange={event => setStatus(event.target.value)}>
+      <label className="rq-field">Statut<select value={status} onChange={event => updateFilters(() => setStatus(event.target.value))}>
         <option value="">Tous les statuts · {rows.length}</option>
         {Object.entries(labels).map(([value, label]) =>
           <option key={value} value={value}>{label} · {statusCounts.get(value) ?? 0}</option>,
         )}
       </select></label>
       <button type="button" className={`rq-button ${attention ? "rq-primary" : ""}`} aria-pressed={attention}
-        onClick={() => setAttention(value => !value)}>À examiner · {attentionCount}</button>
+        onClick={() => updateFilters(() => setAttention(value => !value))}>À examiner · {attentionCount}</button>
     </div>
     {reconciliationMessage && <p className={styles.feedback} role="status">{reconciliationMessage}</p>}
     <p className={styles.resultCount} role="status">{filtered.length} transaction(s) affichée(s)</p>
@@ -187,7 +193,7 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
     </div> : <div className="rq-table-scroll">
       <table className={`rq-table ${styles.table}`} role="table" aria-label="Transactions Stripe en mode test">
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Mission</th><th role="columnheader" scope="col">Statut</th><th role="columnheader" scope="col">Contrat · DT</th><th role="columnheader" scope="col">Paiement · DT</th><th role="columnheader" scope="col">Actions</th></tr></thead>
-        <tbody role="rowgroup">{filtered.map(row => <tr key={row.id} role="row" data-attention={needsAttention(row)}>
+        <tbody role="rowgroup">{visible.map(row => <tr key={row.id} role="row" data-attention={needsAttention(row)}>
           <td role="cell"><strong>{row.mission}</strong><small>{row.recruiter} · {row.createdAt}</small></td>
           <td role="cell"><div className={styles.rowStatus}>
             <PaymentStatus status={row.status} />
@@ -203,6 +209,11 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
         </tr>)}</tbody>
       </table>
     </div>}
+    {filtered.length > pageSize && <nav className={styles.pagination} aria-label="Pagination des transactions">
+      <button type="button" className="rq-button" disabled={safePage === 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Précédent</button>
+      <span>Page {safePage} sur {pageCount}</span>
+      <button type="button" className="rq-button" disabled={safePage === pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Suivant</button>
+    </nav>}
     {selected && <TransactionDetails row={selected} onSuccess={setReconciliationMessage} onClose={destination => {
       setSelectedId(undefined);
       (destination ?? (trigger.current?.isConnected ? trigger.current : search.current))?.focus({ preventScroll: true });

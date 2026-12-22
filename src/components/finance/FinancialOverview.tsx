@@ -2,9 +2,13 @@ import type { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { formatDinars } from "@/lib/financial-amounts";
 import { Panel } from "@/components/recruiter/ui";
+import Icon, { type IconName } from "@/components/recruiter/Icon";
+import type { CSSProperties } from "react";
 import styles from "@/app/admin/finance/finance.module.css";
 
-export default async function FinancialOverview({ role, userId }: { role: string; userId: number }) {
+type ChartPoint = { label: string; total: number; commission: number };
+
+export default async function FinancialOverview({ role, userId, chartData = [] }: { role: string; userId: number; chartData?: ChartPoint[] }) {
   const scope: Prisma.EngagementWhereInput = role === "ADMIN" ? {} : {
     application: role === "RECRUTEUR" ? { mission: { recruiterId: userId } } : { workerId: userId },
   };
@@ -30,27 +34,50 @@ export default async function FinancialOverview({ role, userId }: { role: string
   ]);
   const amount = (millimes: number | null) => formatDinars(millimes ?? 0);
   if (role === "ADMIN") {
-    const metrics = [
-      { label: "Paiements reçus", values: [amount(paid._sum.totalMillimes)], note: "Montants contractuels encaissés, après remboursements." },
-      { label: "Commissions QuickJob", values: [amount((paid._sum.commissionMillimes ?? 0) + (refunds?._sum.commissionMillimes ?? 0))], note: "Frais de service contractuels, avant annulations." },
-      { label: "Rémunérations versées", values: [amount(paid._sum.workerMillimes)], note: "Versements simulés aux travailleurs." },
-      { label: "Paiements en attente", values: [pending._count._all], note: `${amount(pending._sum.workerMillimes)} de rémunérations restant à verser en simulation.` },
+    const metrics: { label: string; value: string | number; note: string; icon: IconName; tone: string }[] = [
+      { label: "Paiements reçus", value: amount(paid._sum.totalMillimes), note: "Montants contractuels encaissés, après remboursements.", icon: "chart", tone: "blue" },
+      { label: "Commissions QuickJob", value: amount((paid._sum.commissionMillimes ?? 0) + (refunds?._sum.commissionMillimes ?? 0)), note: "Frais de service contractuels, avant annulations.", icon: "star", tone: "yellow" },
+      { label: "Rémunérations versées", value: amount(paid._sum.workerMillimes), note: "Versements simulés aux travailleurs.", icon: "handshake", tone: "sky" },
+      { label: "Paiements en attente", value: pending._count._all, note: `${amount(pending._sum.workerMillimes)} de rémunérations restant à verser en simulation.`, icon: "clock", tone: "white" },
     ];
-    return <Panel title="Synthèse financière">
+    const maxTotal = Math.max(...chartData.map(point => point.total), 1);
+    const paidTotal = paid._sum.totalMillimes ?? 0;
+    const commissionTotal = paid._sum.commissionMillimes ?? 0;
+    return <div className={styles.overview}>
       <dl className={styles.metrics}>
-        {metrics.map(({ label, values, note }) => <div key={label} className={styles.metric}>
-          <dt>{label}</dt>
-          <dd>{values.map(value => <span key={value}>{value}</span>)}</dd>
+        {metrics.map(({ label, value, note, icon, tone }) => <div key={label} className={styles.metric} data-tone={tone}>
+          <div className={styles.metricTop}><span><Icon name={icon} size={19} /></span><dt>{label}</dt></div>
+          <dd>{value}</dd>
           <dd className={styles.metricNote}>{note}</dd>
         </div>)}
       </dl>
+      <div className={styles.chartGrid}>
+        <Panel title="Évolution des encaissements" description="Transactions finalisées · 6 derniers mois actifs.">
+          {chartData.length ? <div className={styles.barChart} role="img" aria-label="Évolution mensuelle des encaissements et commissions">
+            {chartData.map(point => <div className={styles.barGroup} key={point.label}>
+              <div className={styles.barValue}>{formatDinars(point.total)}</div>
+              <div className={styles.bars}><i style={{ height: `${Math.max(8, point.total / maxTotal * 100)}%` }} /><b style={{ height: `${Math.max(4, point.commission / maxTotal * 100)}%` }} /></div>
+              <span>{point.label}</span>
+            </div>)}
+          </div> : <p className={styles.empty}>Aucune transaction finalisée à représenter.</p>}
+        </Panel>
+        <Panel title="Répartition des flux" description="Ventilation cumulée des encaissements finalisés.">
+          <div className={styles.donutWrap}>
+            <div className={styles.donut} style={{ "--commission": `${paidTotal ? commissionTotal / paidTotal * 100 : 0}%` } as CSSProperties}><span><strong>{transactions}</strong><small>transactions</small></span></div>
+            <dl className={styles.legend}>
+              <div><dt><i data-color="worker" />Rémunérations</dt><dd>{amount(paid._sum.workerMillimes)}</dd></div>
+              <div><dt><i data-color="commission" />Commissions</dt><dd>{amount(commissionTotal)}</dd></div>
+            </dl>
+          </div>
+        </Panel>
+      </div>
       <dl className={styles.secondaryMetrics}>
         <div><dt>En retard</dt><dd>{late}</dd></div>
         <div><dt>Litiges ouverts</dt><dd>{disputes}</dd></div>
         <div><dt>Transactions enregistrées</dt><dd>{transactions}</dd></div>
         <div><dt>Commissions annulées après remboursement</dt><dd>{amount(refunds?._sum.commissionMillimes ?? 0)}</dd></div>
       </dl>
-    </Panel>;
+    </div>;
   }
   const cards: [string, string | number][] = role === "TRAVAILLEUR" ? [
     ["Gains cumulés en simulation", amount(paid._sum.workerMillimes)],
