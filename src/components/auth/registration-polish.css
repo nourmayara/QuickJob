@@ -17,14 +17,14 @@
   background: #ffffff6b;
   box-shadow: inset 0 1px 1px #fff9, 0 3px 10px #355d8910;
 }
-.qj-clay main.auth-experience[data-mode="register"] .auth-steps li { position: relative; gap: 7px; padding: 5px 10px; border-radius: 11px; color: #57718c; font-size: 11px; line-height: 1.3; transition: color 220ms ease, background 220ms ease, box-shadow 220ms ease; }
+.qj-clay main.auth-experience[data-mode="register"] .auth-steps li { position: relative; gap: 7px; padding: 5px 10px; border-radius: 11px; background: #edf4ff; color: #61738e; font-size: 11px; line-height: 1.3; transition: color 220ms ease, background 220ms ease, box-shadow 220ms ease; }
 .qj-clay main.auth-experience[data-mode="register"] .auth-steps li + li::before { content: ""; position: absolute; left: calc(clamp(14px, 2vw, 24px) * -1); top: 50%; width: clamp(14px, 2vw, 24px); height: 1px; background: #9db5cb; }
-.qj-clay main.auth-experience[data-mode="register"] .auth-steps li > span { display: grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border: 1px solid #a9c0d1; border-radius: 8px; background: #bbd0de; color: #365574; font-size: 11px; font-weight: 700; }
+.qj-clay main.auth-experience[data-mode="register"] .auth-steps li > span { display: grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border: 1px solid #c8d9f0; border-radius: 8px; background: #dfeaff; color: #61738e; font-size: 11px; font-weight: 700; }
 .qj-clay main.auth-experience[data-mode="register"] .auth-steps li > span svg { width: 16px; height: 16px; }
-.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="active"] { background: linear-gradient(135deg, #254d7c, #1b3b65); color: #fff; box-shadow: inset 0 1px 1px #ffffff29, 0 4px 9px #1b3b6524; font-weight: 650; }
-.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="active"] > span { background: #f2dc70; border-color: #fff0a9; color: #1b3b65; box-shadow: inset 0 1px 1px #fff8; }
-.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="complete"] { background: #e6eef7; color: #1b3b65; font-weight: 650; }
-.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="complete"] > span { border-color: #456b95; color: #fff; background: linear-gradient(135deg, #527da1, #1b3b65); }
+.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="active"] { background: linear-gradient(135deg, #3278ed, #2459d5); color: #fff; box-shadow: inset 0 1px 1px #ffffff29, 0 4px 9px #275acb29; font-weight: 650; }
+.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="active"] > span { background: #2866df; border-color: #7faafa; color: #f2dc70; box-shadow: inset 0 1px 1px #ffffff33; }
+.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="complete"] { background: linear-gradient(135deg, #3278ed, #2459d5); color: #fff; font-weight: 650; }
+.qj-clay main.auth-experience[data-mode="register"] .auth-steps li[data-state="complete"] > span { border-color: #7faafa; color: #fff; background: #2866df; }
 .qj-clay main.auth-experience[data-mode="register"] .auth-submit {
   background: linear-gradient(135deg, #3278ed, #2459d5);
   color: #fff;
