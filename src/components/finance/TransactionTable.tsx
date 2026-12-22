@@ -137,9 +137,12 @@ function TransactionDetails({ row, onClose, onSuccess }: {
               }
               dialog.current?.close();
             }}>Voir les actions sur les contrats</a></p>}
-          {["SUCCEEDED", "REFUNDED"].includes(row.status) && <a className="rq-button" href={`/api/finance/receipts/${row.id}`}>Télécharger le justificatif de test</a>}
         </section>
       </div>
+      <footer className={styles.dialogFooter}>
+        {["SUCCEEDED", "REFUNDED"].includes(row.status) && <a className="rq-button" href={`/api/finance/receipts/${row.id}`}>Télécharger le justificatif de test</a>}
+        <button type="button" className="rq-button rq-primary" onClick={() => dialog.current?.close()}>Fermer</button>
+      </footer>
     </div>
   </dialog>;
 }

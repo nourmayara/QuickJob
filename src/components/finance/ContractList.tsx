@@ -9,6 +9,7 @@ import RefundForm from "./RefundForm";
 import { formatDinars } from "@/lib/financial-amounts";
 import { canCheckIn, canCheckOut, canReportCheckOutProblem, hasValidatedCheckOut } from "@/lib/engagement-attendance";
 import styles from "@/app/admin/finance/finance.module.css";
+import AdminContractTable from "@/components/admin/AdminContractTable";
 
 const engagementLabels: Record<string, string> = {
   AWAITING_CONTRACTS: "Contrats en attente", CONFIRMED: "Confirmé", CANCELLED: "Annulé",
@@ -17,7 +18,7 @@ const engagementLabels: Record<string, string> = {
 };
 const activeMissionStatuses = ["PUBLISHED", "FULL", "CLOSED", "IN_PROGRESS"];
 const partyLabels: Record<string, string> = { RECRUTEUR: "Recruteur", TRAVAILLEUR: "Travailleur" };
-const acceptedDate = (date: Date) => date.toLocaleString("fr-TN", { timeZone: "Africa/Tunis" });
+const acceptedDate = (date: Date) => date.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", hourCycle: "h23", timeZone: "Africa/Tunis" });
 
 function signatureLabel(acceptedAt: Date | null, engagementStatus: string, signable: boolean, mode?: string, signed?: boolean) {
   if (signed) return "Signé";
@@ -51,10 +52,7 @@ export default async function ContractList({ userId, role }: { userId: number; r
   function canAccept(contract: (typeof contracts)[number]) {
     return role === contract.party && !contract.acceptedAt && acceptsSignatures(contract.engagement);
   }
-  return <Panel title="Contrats électroniques" description={role === "ADMIN" ? undefined : `${contracts.filter(canAccept).length} contrat(s) à accepter`}>
-    <div className="space-y-4 p-6">
-      {contracts.length === 0 && <p>Aucun contrat disponible.</p>}
-      {contracts.map(contract => {
+  const items = contracts.map(contract => {
         const { engagement } = contract;
         const { mission, worker } = engagement.application;
         const { recruiter } = mission;
@@ -78,9 +76,9 @@ export default async function ContractList({ userId, role }: { userId: number; r
           <p className="mt-4 text-sm">Engagement · {awaitingLegacyPayment
             ? engagement.payment ? "Vérification administrative requise" : "Check-in requis"
             : engagementLabels[engagement.status] ?? engagement.status}</p>
-          {engagement.checkedInAt && <p className="mt-2 text-sm">Arrivée enregistrée le {engagement.checkedInAt.toLocaleString("fr-TN", { timeZone: "Africa/Tunis" })} (Tunis)</p>}
-          {engagement.checkedOutAt && <p className="mt-2 text-sm">Départ enregistré le {engagement.checkedOutAt.toLocaleString("fr-TN", { timeZone: "Africa/Tunis" })} (Tunis)</p>}
-          {payable && engagement.paymentDueAt && <p className="mt-2 text-sm">Échéance le {engagement.paymentDueAt.toLocaleString("fr-TN", { timeZone: "Africa/Tunis" })} (Tunis){engagement.paymentDueAt < now ? " · En retard" : ""}</p>}
+          {engagement.checkedInAt && <p className="mt-2 text-sm">Arrivée enregistrée le {acceptedDate(engagement.checkedInAt)} (Tunis)</p>}
+          {engagement.checkedOutAt && <p className="mt-2 text-sm">Départ enregistré le {acceptedDate(engagement.checkedOutAt)} (Tunis)</p>}
+          {payable && engagement.paymentDueAt && <p className="mt-2 text-sm">Échéance le {acceptedDate(engagement.paymentDueAt)} (Tunis){engagement.paymentDueAt < now ? " · En retard" : ""}</p>}
           {(role !== "ADMIN" || contract.party === "RECRUTEUR") && contract.engagement.disputes.map(dispute => <div key={dispute.id} className="my-3 rounded-lg bg-violet-50 p-3 text-sm">
             <p>Litige #{dispute.id} · {dispute.resolvedAt ? "Traité" : "Ouvert"}</p>
             <p className="whitespace-pre-wrap break-words">{dispute.reason}</p>
@@ -114,7 +112,9 @@ export default async function ContractList({ userId, role }: { userId: number; r
             (!contract.engagement.payment.refund || contract.engagement.payment.refund.status === "REQUESTED") &&
             <RefundForm id={contract.engagement.payment.id} existingReason={contract.engagement.payment.refund?.reason} />}
         </>;
-        if (role === "ADMIN") return <article className={styles.contractRow} role="row" key={contract.reference}>
+        const search = [missionLabel, contract.reference, recruiter.firstName, recruiter.name, worker.firstName, worker.name].filter(Boolean).join(" ").toLocaleLowerCase("fr").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+        const signatureStatus = status === "Signé" || status === "Accepté historiquement" ? "SIGNED" : status === "À accepter" ? "PENDING" : "EXPIRED";
+        if (role === "ADMIN") return <article className={styles.contractRow} role="row" key={contract.reference} data-search={search} data-role={contract.party} data-status={signatureStatus} data-dispute={openDispute ? "OPEN" : "NONE"}>
           <div role="cell"><span className={styles.mobileLabel}>Mission et partie</span><strong className={styles.truncate}>{missionLabel}</strong><small>#{engagement.id} · {partyLabels[contract.party]}</small></div>
           <div role="cell"><span className={styles.mobileLabel}>Signature</span><span className={styles.contractStatus} data-status={status}>{status}</span></div>
           <div role="cell"><span className={styles.mobileLabel}>Litige</span><span className={styles.contractStatus} data-status={openDispute ? "DISPUTED" : "CLEAR"}>{openDispute ? "Litige ouvert" : "Aucun litige"}</span></div>
@@ -154,7 +154,8 @@ export default async function ContractList({ userId, role }: { userId: number; r
           </div>
           {engagementActions}
         </article>;
-      })}
-    </div>
+      });
+  return <Panel title="Contrats électroniques" description={role === "ADMIN" ? `${contracts.length} contrat(s) enregistré(s)` : `${contracts.filter(canAccept).length} contrat(s) à accepter`}>
+    {contracts.length === 0 ? <p className={styles.empty}>Aucun contrat disponible.</p> : role === "ADMIN" ? <AdminContractTable>{items}</AdminContractTable> : <div className="space-y-4 p-6">{items}</div>}
   </Panel>;
 }

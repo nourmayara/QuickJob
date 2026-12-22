@@ -23,7 +23,7 @@ export default async function FinancePage() {
     } } } } } }),
     prisma.engagement.findMany({ where: { status: "AWAITING_PAYMENT", checkedOutAt: { not: null }, paymentDueAt: { lt: new Date() } }, orderBy: { paymentDueAt: "asc" }, include: { application: { include: { mission: { select: { title: true, recruiter: { select: { name: true, firstName: true } } } } } } } }),
   ]);
-  const dates = new Intl.DateTimeFormat("fr-TN", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Tunis" });
+  const dates = new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", hourCycle: "h23", timeZone: "Africa/Tunis" });
   const date = (value: Date | null | undefined) => value ? dates.format(value) : null;
   const overdueIds = new Set(overdue.map(item => item.id));
   const rows: TransactionRow[] = transactions.map(payment => {
@@ -50,10 +50,10 @@ export default async function FinancePage() {
   const refundCount = rows.filter(row => row.refund).length;
   const payouts = <div className={styles.section}>
     <Panel title="Paiements à échéance" description="Engagements validés dont le règlement est attendu.">
-      {overdue.length === 0 ? <p className={styles.empty}>Aucun paiement arrivé à échéance.</p> : <div className="rq-table-scroll"><table className="rq-table"><thead><tr><th>Recruteur</th><th>Mission</th><th>Échéance (Tunis)</th><th>Statut</th></tr></thead><tbody>{overdue.map(item => <tr key={item.id}><td>{fullName(item.application.mission.recruiter)}</td><td>{item.application.mission.title}</td><td>{item.paymentDueAt && dates.format(item.paymentDueAt)}</td><td><span className={styles.alertBadge}>En retard</span></td></tr>)}</tbody></table></div>}
+      {overdue.length === 0 ? <p className={styles.empty}>Aucun paiement arrivé à échéance.</p> : <div className="rq-table-scroll"><table className={`rq-table ${styles.overdueTable}`}><thead><tr><th>Recruteur</th><th>Mission</th><th>Échéance (Tunis)</th><th>Statut</th></tr></thead><tbody>{overdue.map(item => <tr key={item.id}><td>{fullName(item.application.mission.recruiter)}</td><td>{item.application.mission.title}</td><td>{item.paymentDueAt && dates.format(item.paymentDueAt)}</td><td><span className={styles.alertBadge}>En retard</span></td></tr>)}</tbody></table></div>}
     </Panel>
     <Panel title="Versements simulés" description={`${payoutCount} versement(s) enregistré(s).`}>
-      {transactions.every(payment => !payment.payout) ? <p className={styles.empty}>Aucun versement simulé enregistré.</p> : <div className="rq-table-scroll"><table className="rq-table"><thead><tr><th>Travailleur</th><th>Mission</th><th>Rémunération</th><th>Date (Tunis)</th><th>Statut</th></tr></thead><tbody>{transactions.flatMap(payment => payment.payout ? [<tr key={payment.id}><td>{fullName(payment.engagement.application.worker)}</td><td>{payment.engagement.application.mission.title}</td><td>{formatDinars(payment.engagement.workerMillimes)}</td><td>{dates.format(payment.payout.createdAt)}</td><td><span className={styles.status} data-status={payment.payout.reversedAt ? "FAILED" : "SUCCEEDED"}>{payment.payout.reversedAt ? "Annulé par remboursement" : "Versé"}</span></td></tr>] : [])}</tbody></table></div>}
+      {transactions.every(payment => !payment.payout) ? <p className={styles.empty}>Aucun versement simulé enregistré.</p> : <div className="rq-table-scroll"><table className={`rq-table ${styles.payoutTable}`}><thead><tr><th>Travailleur</th><th>Mission</th><th>Rémunération</th><th>Date (Tunis)</th><th>Statut</th></tr></thead><tbody>{transactions.flatMap(payment => payment.payout ? [<tr key={payment.id}><td>{fullName(payment.engagement.application.worker)}</td><td>{payment.engagement.application.mission.title}</td><td>{formatDinars(payment.engagement.workerMillimes)}</td><td>{dates.format(payment.payout.createdAt)}</td><td><span className={styles.status} data-status={payment.payout.reversedAt ? "FAILED" : "SUCCEEDED"}>{payment.payout.reversedAt ? "Annulé par remboursement" : "Versé"}</span></td></tr>] : [])}</tbody></table></div>}
     </Panel>
   </div>;
   const settingsContent = <div className={styles.section}>

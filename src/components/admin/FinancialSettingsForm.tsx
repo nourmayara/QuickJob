@@ -58,18 +58,18 @@ function SettingsEditor({ settings, onSaved }: { settings: Settings; onSaved: (s
     }
   }
 
-  return <form className="rq-form" onSubmit={confirm} aria-busy={pending}>
+  return <form className="rq-form qf-admin-settings" onSubmit={confirm} aria-busy={pending}>
     <div className="rq-form-grid">
-      <label className="rq-field">Commission QuickJob (%)
-        <input inputMode="decimal" value={rate} onChange={event => setRate(event.target.value)} required />
+      <label className="rq-field">Commission QuickJob
+        <span className="qf-input-unit"><input inputMode="decimal" value={rate} onChange={event => setRate(event.target.value)} required /><b>%</b></span>
       </label>
-      <label className="rq-field">Délai après le Check-out (heures)
-        <input type="number" min={1} max={8760} required value={paymentHours} onChange={event => setPaymentHours(event.target.valueAsNumber || 0)} />
+      <label className="rq-field">Délai après le Check-out
+        <span className="qf-input-unit"><input type="number" min={1} max={8760} required value={paymentHours} onChange={event => setPaymentHours(event.target.valueAsNumber || 0)} /><b>heures</b></span>
       </label>
     </div>
-    <div className="rq-notice" aria-live="polite">
-      <div>
-        <p>Commission actuelle {settings.commissionBps / 100} % · {formatDinars(current.commissionMillimes)} sur {formatDinars(current.workerMillimes)}</p>
+    <div className="rq-notice qf-commission-preview" aria-live="polite">
+      <div><strong>Aperçu sur une rémunération de {formatDinars(current.workerMillimes)}</strong>
+        <p>Commission actuelle {settings.commissionBps / 100} % · {formatDinars(current.commissionMillimes)}</p>
         {preview ? <>
           <p>Nouvelle commission {formatDinars(preview.commissionMillimes)} · Total recruteur {formatDinars(preview.totalMillimes)}</p>
           <p>Rémunération du travailleur {formatDinars(preview.workerMillimes)}</p>
@@ -77,7 +77,7 @@ function SettingsEditor({ settings, onSaved }: { settings: Settings; onSaved: (s
       </div>
     </div>
     {message && <p className="rq-error" role="alert">{message}</p>}
-    <button className="rq-button rq-primary" disabled={pending || commissionBps === null}>{pending ? "Enregistrement…" : "Enregistrer les modifications"}</button>
+    <div className="qf-settings-actions"><button className="rq-button rq-primary" disabled={pending || commissionBps === null}>{pending ? "Enregistrement…" : "Enregistrer les modifications"}</button></div>
     <QuickJobDialog open={confirmOpen} title="Appliquer les nouveaux paramètres ?" description="Cette modification affectera les futurs calculs financiers." variant="payment" onClose={() => !pending && setConfirmOpen(false)} busy={pending} actions={<><button type="button" className="rq-button" disabled={pending} onClick={() => setConfirmOpen(false)}>Annuler</button><button type="button" className="rq-button rq-primary" disabled={pending} onClick={() => void save()}>Confirmer</button></>}>
       <p>Taux de {commissionBps === null ? "" : commissionBps / 100} %, délai de paiement de {paymentHours} h après le Check-out.</p>
     </QuickJobDialog>

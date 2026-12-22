@@ -53,17 +53,17 @@ export default async function FinancialOverview({ role, userId, chartData = [] }
       </dl>
       <div className={styles.chartGrid}>
         <Panel title="Évolution des encaissements" description="Transactions finalisées · 6 derniers mois actifs.">
-          {chartData.length ? <div className={styles.barChart} role="img" aria-label="Évolution mensuelle des encaissements et commissions">
+          {chartData.length ? <><div className={styles.chartLegend}><span><i data-color="total" />Encaissements</span><span><i data-color="commission" />Commissions</span></div><div className={styles.chartCanvas}><span className={styles.yAxis}>Montant (DT)</span><div className={styles.barChart} role="img" aria-label="Évolution mensuelle des encaissements et commissions">
             {chartData.map(point => <div className={styles.barGroup} key={point.label}>
               <div className={styles.barValue}>{formatDinars(point.total)}</div>
-              <div className={styles.bars}><i style={{ height: `${Math.max(8, point.total / maxTotal * 100)}%` }} /><b style={{ height: `${Math.max(4, point.commission / maxTotal * 100)}%` }} /></div>
+              <div className={styles.bars}><i title={`Encaissements : ${formatDinars(point.total)}`} style={{ height: `${Math.max(8, point.total / maxTotal * 100)}%` }} /><b title={`Commissions : ${formatDinars(point.commission)}`} style={{ height: `${Math.max(4, point.commission / maxTotal * 100)}%` }} /></div>
               <span>{point.label}</span>
             </div>)}
-          </div> : <p className={styles.empty}>Aucune transaction finalisée à représenter.</p>}
+          </div></div></> : <p className={styles.empty}>Aucune transaction finalisée à représenter.</p>}
         </Panel>
         <Panel title="Répartition des flux" description="Ventilation cumulée des encaissements finalisés.">
           <div className={styles.donutWrap}>
-            <div className={styles.donut} style={{ "--commission": `${paidTotal ? commissionTotal / paidTotal * 100 : 0}%` } as CSSProperties}><span><strong>{transactions}</strong><small>transactions</small></span></div>
+            <div className={styles.donut} title={`Total encaissé : ${amount(paidTotal)}`} style={{ "--commission": `${paidTotal ? commissionTotal / paidTotal * 100 : 0}%` } as CSSProperties}><span><strong>{amount(paidTotal)}</strong><small>Total encaissé</small></span></div>
             <dl className={styles.legend}>
               <div><dt><i data-color="worker" />Rémunérations</dt><dd>{amount(paid._sum.workerMillimes)}</dd></div>
               <div><dt><i data-color="commission" />Commissions</dt><dd>{amount(commissionTotal)}</dd></div>
