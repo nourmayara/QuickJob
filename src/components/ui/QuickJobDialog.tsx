@@ -9,7 +9,7 @@ export type DialogVariant = "confirmation" | "success" | "warning" | "error" | "
 const icons: Record<DialogVariant, IconName> = { confirmation: "check", success: "check", warning: "clock", error: "close", danger: "shield", information: "document", payment: "briefcase", contract: "document", dispute: "shield" };
 
 export default function QuickJobDialog({ open, title, description, variant = "information", children, actions, onClose, closeLabel = "Fermer", busy = false, size = "default", contentClassName = "" }: {
-  open: boolean; title: string; description?: string; variant?: DialogVariant; children?: ReactNode; actions?: ReactNode; onClose: () => void; closeLabel?: string; busy?: boolean; size?: "default" | "wide" | "large"; contentClassName?: string;
+  open: boolean; title: string; description?: ReactNode; variant?: DialogVariant; children?: ReactNode; actions?: ReactNode; onClose: () => void; closeLabel?: string; busy?: boolean; size?: "default" | "wide" | "large"; contentClassName?: string;
 }) {
   const titleId = useId(), descriptionId = useId();
   const panel = useRef<HTMLDivElement>(null), previousFocus = useRef<HTMLElement | null>(null);

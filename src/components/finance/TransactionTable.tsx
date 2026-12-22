@@ -3,6 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatDinars } from "@/lib/financial-amounts";
+import SoftIcon from "@/components/SoftIcon";
+import Icon from "@/components/recruiter/Icon";
 import styles from "@/app/admin/finance/finance.module.css";
 
 export type TransactionRow = {
@@ -80,31 +82,31 @@ function TransactionDetails({ row, onClose, onSuccess }: {
   return <dialog ref={dialog} className={styles.dialog} aria-labelledby={id} onClose={() => onClose(closeDestination.current)}>
     <div className={styles.dialogLayout}>
       <header className={styles.dialogHeader}>
-        <div>
+        <div className={styles.dialogHeading}><SoftIcon name="chart" size={23}/><div>
           <h2 id={id} ref={title} tabIndex={-1}>Détails de la transaction</h2>
-          <p>{row.mission} · Mission #{row.missionId}</p>
-          <PaymentStatus status={row.status} />
+          <p>{row.mission} · Mission #{row.missionId}</p></div>
         </div>
-        <button type="button" className="rq-button" aria-label="Fermer les détails" onClick={() => dialog.current?.close()}>
-          <span aria-hidden="true">×</span>
+        <div className={styles.dialogHeaderActions}><PaymentStatus status={row.status}/><button type="button" className={styles.dialogClose} aria-label="Fermer les détails" onClick={() => dialog.current?.close()}>
+          <Icon name="close" size={19}/>
         </button>
+        </div>
       </header>
       <div className={styles.dialogContent} tabIndex={0} role="region" aria-label="Informations de la transaction">
-        <section>
+        <section className={styles.transactionSummary}>
           <h3>Contrat et participants</h3>
           <dl className={styles.facts}>
             <div><dt>Recruteur</dt><dd>{row.recruiter}</dd></div>
             <div><dt>Travailleur</dt><dd>{row.worker}</dd></div>
             <div><dt>Engagement</dt><dd>#{row.engagementId}</dd></div>
-            <div><dt>Total contractuel</dt><dd>{formatDinars(row.totalMillimes)}</dd></div>
-            <div><dt>Commission QuickJob</dt><dd>{formatDinars(row.commissionMillimes)} · {row.commissionBps / 100} %</dd></div>
-            <div><dt>Rémunération contractuelle</dt><dd>{formatDinars(row.workerMillimes)}</dd></div>
+            <div className={styles.factTotal}><dt>Total contractuel</dt><dd>{formatDinars(row.totalMillimes)}</dd></div>
+            <div className={styles.factCommission}><dt>Commission QuickJob</dt><dd>{formatDinars(row.commissionMillimes)} · {row.commissionBps / 100} %</dd></div>
+            <div className={styles.factMoney}><dt>Rémunération contractuelle</dt><dd>{formatDinars(row.workerMillimes)}</dd></div>
           </dl>
         </section>
         <section>
           <h3>Paiement · mode test</h3>
           <dl className={styles.facts}>
-            <div><dt>Montant payé</dt><dd>{formatDinars(row.totalMillimes)}</dd></div>
+            <div className={styles.factMoney}><dt>Montant payé</dt><dd>{formatDinars(row.totalMillimes)}</dd></div>
             <div><dt>Créé le (Tunis)</dt><dd>{row.createdAt}</dd></div>
             <div><dt>Payé le (Tunis)</dt><dd>{row.paidAt ?? "—"}</dd></div>
             <div><dt>Échéance (Tunis)</dt><dd>{row.dueAt ?? "—"}{row.overdue && " · En retard"}</dd></div>
