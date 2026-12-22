@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import Icon, { type IconName } from "@/components/recruiter/Icon";
+import type { IconName } from "@/components/recruiter/Icon";
+import SoftIcon from "@/components/SoftIcon";
 import styles from "@/app/admin/finance/finance.module.css";
 
 type Tab = { id: string; label: string; icon: IconName; content: ReactNode; count?: number };
@@ -14,7 +15,7 @@ export default function FinancialTabs({ tabs }: { tabs: Tab[] }) {
       <nav className={styles.navigation} aria-label="Sections de la gestion financière" role="tablist">
         {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`tab-${tab.id}`}
           aria-selected={selected?.id === tab.id} aria-controls={`panel-${tab.id}`} onClick={() => setActive(tab.id)}>
-          <Icon name={tab.icon} size={17} /><span>{tab.label}</span>
+          <SoftIcon name={tab.icon} size={16} /><span>{tab.label}</span>
           {tab.count !== undefined && <small>{tab.count}</small>}
         </button>)}
       </nav>

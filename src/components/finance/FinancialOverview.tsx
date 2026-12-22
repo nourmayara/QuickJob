@@ -2,7 +2,8 @@ import type { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { formatDinars } from "@/lib/financial-amounts";
 import { Panel } from "@/components/recruiter/ui";
-import Icon, { type IconName } from "@/components/recruiter/Icon";
+import type { IconName } from "@/components/recruiter/Icon";
+import SoftIcon from "@/components/SoftIcon";
 import type { CSSProperties } from "react";
 import styles from "@/app/admin/finance/finance.module.css";
 
@@ -46,7 +47,7 @@ export default async function FinancialOverview({ role, userId, chartData = [] }
     return <div className={styles.overview}>
       <dl className={styles.metrics}>
         {metrics.map(({ label, value, note, icon, tone }) => <div key={label} className={styles.metric} data-tone={tone}>
-          <div className={styles.metricTop}><span><Icon name={icon} size={19} /></span><dt>{label}</dt></div>
+          <div className={styles.metricTop}><SoftIcon name={icon} size={19} /><dt>{label}</dt></div>
           <dd>{value}</dd>
           <dd className={styles.metricNote}>{note}</dd>
         </div>)}

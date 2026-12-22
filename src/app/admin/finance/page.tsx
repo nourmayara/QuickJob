@@ -2,7 +2,7 @@ import { requirePageRole } from "@/lib/authorization";
 import { getFinancialSettings } from "@/lib/financial-settings";
 import prisma from "@/lib/prisma";
 import { Panel } from "@/components/recruiter/ui";
-import Icon from "@/components/recruiter/Icon";
+import SoftIcon from "@/components/SoftIcon";
 import FinancialSettingsForm from "@/components/admin/FinancialSettingsForm";
 import FinancialTabs from "@/components/admin/FinancialTabs";
 import ContractList from "@/components/finance/ContractList";
@@ -63,7 +63,7 @@ export default async function FinancePage() {
     </Panel>
   </div>;
   return <div className={styles.page}>
-    <header className={styles.hero}><div className={styles.heroIcon}><Icon name="chart" size={23} /></div><div><p className={styles.eyebrow}>ADMINISTRATION · FINANCE</p><h1>Gestion financière</h1><p>Vue consolidée des flux, contrats et paramètres financiers QuickJob.</p></div><span className={styles.testBadge}>Mode test</span></header>
+    <header className={styles.hero}><div className={styles.heroIcon}><SoftIcon name="chart" size={23} /></div><div><p className={styles.eyebrow}>ADMINISTRATION · FINANCE</p><h1>Gestion financière</h1><p>Vue consolidée des flux, contrats et paramètres financiers QuickJob.</p></div><span className={styles.testBadge}>Mode test</span></header>
     <FinancialTabs tabs={[
       { id: "synthese", label: "Synthèse", icon: "chart", content: <FinancialOverview role="ADMIN" userId={admin.id} chartData={chartData} /> },
       { id: "transactions", label: "Transactions", icon: "layers", count: rows.length, content: <Panel title="Transactions" description="Paiements Stripe et rapprochements · montants en dinars tunisiens (DT)."><TransactionTable rows={rows} /></Panel> },
