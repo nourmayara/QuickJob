@@ -32,7 +32,7 @@ export default function AdminContractTable({ children }: { children: ReactNode }
 
   return <div className={styles.contractTableShell}>
     <div className={styles.contractToolbar}>
-      <label className={styles.contractSearch}><span>Rechercher</span><div><Icon name="search" size={17} /><input type="search" value={query} placeholder="Mission, engagement, référence ou partie" onChange={event => change(setQuery, event.target.value)} /></div></label>
+      <label className={`${styles.contractSearch} qj-filter-field qj-filter-search`}><span>Rechercher</span><div><Icon name="search" size={17} /><input type="search" value={query} placeholder="Mission, engagement, référence ou partie" onChange={event => change(setQuery, event.target.value)} /></div></label>
       <label><span>Rôle</span><select value={party} onChange={event => change(setParty, event.target.value)}><option value="">Tous</option><option value="RECRUTEUR">Recruteur</option><option value="TRAVAILLEUR">Travailleur</option></select></label>
       <label><span>Signature</span><select value={status} onChange={event => change(setStatus, event.target.value)}><option value="">Tous</option><option value="SIGNED">Signés</option><option value="PENDING">À accepter</option><option value="EXPIRED">Expirés / annulés</option></select></label>
       <label><span>Litige</span><select value={dispute} onChange={event => change(setDispute, event.target.value)}><option value="">Tous</option><option value="OPEN">Ouvert</option><option value="NONE">Aucun</option></select></label>
