@@ -7,6 +7,7 @@ const base = process.env.TEST_BASE_URL || "http://localhost:3100";
 const prefix = `worker-e2e-${Date.now()}-`;
 const users = [];
 let checks = 0;
+const esco = { service: "http://data.europa.eu/esco/skill/42a6eff0-e9d9-423d-877b-e48fe91ff26f", accueil: "http://data.europa.eu/esco/skill/26a6e6d2-1c9a-4d7e-8c04-5ba16d1f53da" };
 function noSecrets(value) {
   if (!value || typeof value !== "object") return;
   for (const [key, child] of Object.entries(value)) { assert.ok(!/password|token|secret|sessionId/i.test(key), `Sensitive field ${key}`); noSecrets(child); }
@@ -41,10 +42,11 @@ try {
   await request("/api/travailleur/profil", 401);
   await request("/api/travailleur/profil", 403, recruiter);
   for (const worker of workers) {
-    const profile = { city: "Tunis", skills: "Service, accueil", selectedSkills: [{ name: "Service", source: "manual" }, { name: "Accueil", source: "manual" }], experience: `${worker.firstName} : deux ans en restauration`, languages: "Arabe, français", bio: "Disponible pour des missions ponctuelles." };
+    const profile = { city: "Tunis", skills: "Service en salle, Accueil client", selectedSkills: [{ name: "Service en salle", skillId: esco.service, source: "manual" }, { name: "service en salle", skillId: esco.service, source: "manual" }, { name: "Accueil client", skillId: esco.accueil, source: "manual" }], experience: `${worker.firstName} : deux ans en restauration`, languages: "Arabe, français", bio: "Disponible pour des missions ponctuelles." };
     await request("/api/travailleur/profil", 200, worker, "PATCH", profile);
     const stored = await (await request("/api/travailleur/profil", 200, worker)).json();
-    assert.equal(stored.experience, profile.experience); assert.equal(stored.languages, profile.languages); checks += 2;
+    assert.equal(stored.experience, profile.experience); assert.equal(stored.languages, profile.languages); assert.equal(stored.workerSkills.length, 2); assert(stored.workerSkills.every(item => item.skill.aliases?.startsWith("http://data.europa.eu/esco/skill/"))); checks += 4;
+    await request("/api/travailleur/profil", 400, worker, "PATCH", { ...profile, selectedSkills: [{ name: "Compétence inventée", skillId: "http://data.europa.eu/esco/skill/inconnue", source: "manual" }] });
     await request("/api/travailleur/profil", 400, worker, "PATCH", { ...profile, id: b.id });
     await request("/api/travailleur/profil", 400, worker, "PATCH", { ...profile, role: "ADMIN" });
     await request("/api/travailleur/profil", 400, worker, "PATCH", { ...profile, skills: "" });

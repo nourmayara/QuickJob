@@ -21,6 +21,7 @@
     "test:recruiter:verification:browser": "node scripts/test-recruiter-verification-browser.mjs",
     "test:recruiter:browser": "node scripts/test-recruiter-browser.mjs",
     "test:worker": "node scripts/test-worker.mjs",
+    "test:worker-skills": "node --experimental-strip-types scripts/test-worker-skills.mts",
     "test:missions": "node scripts/test-missions.mjs",
     "test:applications": "node scripts/test-applications.mjs",
     "test:late-checkout": "node scripts/test-late-checkout.mjs",
