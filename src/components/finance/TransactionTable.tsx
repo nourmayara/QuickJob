@@ -196,7 +196,7 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
       {!!rows.length && <button type="button" className="rq-button" onClick={() => {
         setQuery(""); setStatus(""); setAttention(false); search.current?.focus();
       }}>Réinitialiser les filtres</button>}
-    </div> : <div className="rq-table-scroll">
+    </div> : <div className="rq-table-scroll qa-table qa-admin-table">
       <table className={`rq-table ${styles.table}`} role="table" aria-label="Transactions Stripe en mode test">
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Mission</th><th role="columnheader" scope="col">Statut</th><th role="columnheader" scope="col">Contrat · DT</th><th role="columnheader" scope="col">Paiement · DT</th><th role="columnheader" scope="col">Actions</th></tr></thead>
         <tbody role="rowgroup">{visible.map(row => <tr key={row.id} role="row" data-attention={needsAttention(row)}>
@@ -209,9 +209,9 @@ export default function TransactionTable({ rows }: { rows: TransactionRow[] }) {
           </div></td>
           <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">Contrat · DT</span>{formatDinars(row.totalMillimes)}</td>
           <td role="cell"><span className={styles.mobileLabel} aria-hidden="true">Paiement · DT</span>{formatDinars(row.totalMillimes)}</td>
-          <td role="cell"><button type="button" className="rq-button" aria-haspopup="dialog"
+          <td role="cell"><button type="button" className="rq-button qa-admin-action" aria-haspopup="dialog"
             aria-label={`Voir les détails de la mission ${row.mission}, transaction du ${row.createdAt}`}
-            onClick={event => { trigger.current = event.currentTarget; setSelectedId(row.id); }}>Voir les détails</button></td>
+            onClick={event => { trigger.current = event.currentTarget; setSelectedId(row.id); }}><Icon name="eye" size={16} />Voir les détails</button></td>
         </tr>)}</tbody>
       </table>
     </div>}
