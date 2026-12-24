@@ -18,11 +18,23 @@ export function upcomingMissionWhere(now = new Date()): Prisma.MissionWhereInput
 export async function workerDashboardData(workerId: number) {
   await expirePendingApplications();
   const profile = await getWorkerMatchingProfile(workerId);
+  const now = new Date();
+  const [year, month] = localParts(now).date.slice(0, 7).split("-").map(Number);
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const date = new Date(Date.UTC(year, month - 6 + i, 1));
+    const next = new Date(Date.UTC(year, month - 5 + i, 1));
+    return {
+      key: date.toISOString().slice(0, 7),
+      label: date.toLocaleDateString("fr-FR", { month: "short", timeZone: "UTC" }),
+      start: scheduleInstant(date.toISOString().slice(0, 10), "00:00"),
+      end: i === 5 ? now : scheduleInstant(next.toISOString().slice(0, 10), "00:00"),
+    };
+  });
   return prisma.$transaction(async tx => {
     const upcomingWhere = { ...upcomingMissionWhere(), applications: { some: { workerId, status: "ACCEPTED" } } } satisfies Prisma.MissionWhereInput;
     const availableWhere = { AND: [publishedMissionWhere, upcomingMissionWhere()], applications: { none: { workerId } } } satisfies Prisma.MissionWhereInput;
     const completedWhere = { status: "COMPLETED", applications: { some: { workerId, status: "ACCEPTED" } } } satisfies Prisma.MissionWhereInput;
-    const [published, applications, selected, pending, completed, rating, upcomingCount, upcoming] = await Promise.all([
+    const [published, applications, selected, pending, completed, rating, upcomingCount, upcoming, applicationGroups, monthlyApplications] = await Promise.all([
       tx.mission.count({ where: availableWhere }),
       tx.application.count({ where: { workerId } }),
       tx.application.count({ where: { workerId, status: "ACCEPTED" } }),
@@ -31,8 +43,18 @@ export async function workerDashboardData(workerId: number) {
       tx.review.aggregate({ where: { recipientId: workerId, ...publishedReviewWhere }, _avg: { rating: true }, _count: { rating: true } }),
       tx.mission.count({ where: upcomingWhere }),
       tx.mission.findMany({ where: upcomingWhere, select: { id: true, title: true, date: true, startTime: true, endTime: true, city: true, applications: { where: { workerId, status: "ACCEPTED" }, select: { id: true, recruitmentOrigin: true } } }, orderBy: [{ date: "asc" }, { startTime: "asc" }, { id: "asc" }], take: 3 }),
+      tx.application.groupBy({ by: ["status"], where: { workerId }, _count: { _all: true }, orderBy: { status: "asc" } }),
+      tx.application.findMany({ where: { workerId, createdAt: { gte: months[0].start, lt: now } }, select: { createdAt: true } }),
     ]);
-    return { profile, published, applications, selected, pending, completed: completed._count.id, declaredPay: completed._sum.pay ?? 0, missingPay: completed._count.id - completed._count.pay, averageRating: rating._avg.rating, reviewCount: rating._count.rating, upcomingCount, upcoming };
+    return {
+      profile, published, applications, selected, pending, completed: completed._count.id,
+      declaredPay: completed._sum.pay ?? 0, missingPay: completed._count.id - completed._count.pay,
+      averageRating: rating._avg.rating, reviewCount: rating._count.rating, upcomingCount, upcoming,
+      charts: {
+        applications: months.map(m => ({ key: m.key, label: m.label, value: monthlyApplications.filter(application => application.createdAt >= m.start && application.createdAt < m.end).length })),
+        statuses: applicationGroups.map(group => ({ status: group.status, count: group._count._all })),
+      },
+    };
   });
 }
 export async function recruiterDashboardData(recruiterId: number, now = new Date()) {

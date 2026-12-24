@@ -9,6 +9,7 @@ import type { SemanticMatch } from "@/lib/matching-service";
 import { Badge, formatDate } from "@/components/recruiter/ui";
 import Icon from "@/components/recruiter/Icon";
 import RatingSummary from "@/components/reviews/RatingSummary";
+import type { CSSProperties } from "react";
 
 export default function MissionCard({ mission: m, match, compact = false, dashboard = false }: { mission: WorkerMission; match?: SemanticMatch; compact?: boolean; dashboard?: boolean }) {
   const reasons = match?.facts ?? [];
@@ -17,7 +18,7 @@ export default function MissionCard({ mission: m, match, compact = false, dashbo
   if (dashboard) return <article className="wk-dashboard-mission-card">
     <MissionArtwork category={m.category} className="wk-dashboard-mission-art" />
     <div className="wk-dashboard-mission-body">
-      <div className="wk-dashboard-mission-heading"><span>{m.category || "Catégorie à préciser"}</span>{match && <strong>Score sémantique {match.score.toFixed(2)}</strong>}</div>
+      <div className="wk-dashboard-mission-heading"><span>{m.category || "Catégorie à préciser"}</span>{match && <div className="wk-dashboard-score" style={{ "--match-progress": `${Math.max(0, Math.min(100, match.score * 100))}%` } as CSSProperties}><i><strong>{match.score.toFixed(2)}</strong></i><span>Score ML2</span></div>}</div>
       <h3><Link href={`/dashboard/travailleur/missions/${m.id}`}>{m.title}</Link></h3>
       <RatingSummary compact {...reputation} />
       <div className="wk-dashboard-mission-meta"><span><Icon name="pin" size={14} />{m.city || "Ville à préciser"}</span><span><Icon name="calendar" size={14} />{formatDate(m.date)}</span></div>
