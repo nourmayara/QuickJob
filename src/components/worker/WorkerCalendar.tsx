@@ -20,6 +20,17 @@ export default function WorkerCalendar({ data }: { data: CalendarData }) {
     const input = document.querySelector<HTMLInputElement>('.wk-calendar-modal-content input[name="date"]');
     if (input) input.min = tunisToday();
   }, [modalOpen]);
+  useEffect(() => {
+    const refreshWhenVisible = () => { if (document.visibilityState === "visible") router.refresh(); };
+    const interval = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("focus", refreshWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.removeEventListener("focus", refreshWhenVisible);
+    };
+  }, [router]);
   const selected = data.events.find(e => e.id === selectedId);
   const editing = data.events.find(e => e.id === editingId);
   const [year, month] = data.month.split("-").map(Number);
