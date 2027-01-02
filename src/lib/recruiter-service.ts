@@ -9,6 +9,8 @@ import { generateEngagement } from "./engagement-contracts";
 import { overduePaymentWhere } from "./financial-overdue";
 import { expirePendingApplications } from "./application-expiration";
 import { appendContractAudit } from "./contract-security";
+import { escoSkillsById, normalizeSkill } from "./esco-skills";
+import type { Prisma } from "@prisma/client";
 
 export class RecruiterError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -17,6 +19,24 @@ const transitions: Record<string, string[]> = {
   DRAFT: ["PUBLISHED", "CANCELLED"], PUBLISHED: ["CLOSED", "CANCELLED", "IN_PROGRESS"],
   FULL: ["CLOSED", "CANCELLED", "IN_PROGRESS"], CLOSED: ["IN_PROGRESS", "CANCELLED", "COMPLETED"], IN_PROGRESS: ["COMPLETED", "CANCELLED"],
 };
+function missionSkillSelection(input: { skills?: string; requiredSkillIds?: string[]; optionalSkillIds?: string[] }) {
+  const requiredSkillIds = input.requiredSkillIds ?? [];
+  const optionalSkillIds = input.optionalSkillIds ?? [];
+  if (requiredSkillIds.length || optionalSkillIds.length) return { requiredSkillIds, optionalSkillIds };
+  const byName = new Map([...escoSkillsById.values()].map(skill => [normalizeSkill(skill.name), skill.id]));
+  return { requiredSkillIds: (input.skills || "").split(/[,;\n]+/).map(name => byName.get(normalizeSkill(name))).filter((id): id is string => Boolean(id)), optionalSkillIds: [] };
+}
+async function persistMissionSkills(tx: Prisma.TransactionClient, missionId: number, selection: { requiredSkillIds: string[]; optionalSkillIds: string[] }) {
+  const allIds = [...selection.requiredSkillIds, ...selection.optionalSkillIds];
+  const rows = allIds.map(id => escoSkillsById.get(id)).filter((skill): skill is NonNullable<typeof skill> => Boolean(skill));
+  const skillRows = await Promise.all(rows.map(skill => tx.skill.upsert({ where: { key: normalizeSkill(skill.name) }, update: { name: skill.name, aliases: skill.id }, create: { key: normalizeSkill(skill.name), name: skill.name, aliases: skill.id } })));
+  const idsByEscoId = new Map(rows.map((skill, index) => [skill.id, skillRows[index].id]));
+  await tx.missionSkill.deleteMany({ where: { missionId } });
+  if (allIds.length) await tx.missionSkill.createMany({ data: [
+    ...selection.requiredSkillIds.map(id => ({ missionId, skillId: idsByEscoId.get(id)!, required: true, weight: 1 })),
+    ...selection.optionalSkillIds.map(id => ({ missionId, skillId: idsByEscoId.get(id)!, required: false, weight: 0.5 })),
+  ] });
+}
 function validateTimes(start?: string | null, end?: string | null) {
   if (start && end && end <= start) throw new RecruiterError(400, "L’heure de fin doit suivre l’heure de début");
 }
@@ -27,7 +47,12 @@ export async function createMission(recruiterId: number, input: z.infer<typeof m
       throw new RecruiterError(409, "Réglez vos paiements en retard avant de publier une mission.");
     }
     const category = input.category ? await requireActiveCategory(tx, input.category) : undefined;
-    return tx.mission.create({ data: { ...input, category, date: input.date ? new Date(`${input.date}T00:00:00Z`) : undefined, recruiterId } });
+    const selection = missionSkillSelection(input);
+    const skills = [...selection.requiredSkillIds, ...selection.optionalSkillIds].map(id => escoSkillsById.get(id)!.name).join(", ");
+    const { requiredSkillIds: _requiredSkillIds, optionalSkillIds: _optionalSkillIds, ...fields } = input;
+    const mission = await tx.mission.create({ data: { ...fields, skills, category, date: input.date ? new Date(`${input.date}T00:00:00Z`) : undefined, recruiterId } });
+    await persistMissionSkills(tx, mission.id, selection);
+    return mission;
   });
 }
 export async function updateMission(recruiterId: number, id: number, input: z.infer<typeof missionPatchSchema>) {
@@ -36,7 +61,10 @@ export async function updateMission(recruiterId: number, id: number, input: z.in
     const locked = await tx.mission.updateMany({ where: { id, recruiterId, status: { notIn: ["MODERATED", "COMPLETED", "CANCELLED"] } }, data: { recruiterId } });
     if (!locked.count) throw new RecruiterError(404, "Mission introuvable ou non modifiable");
     const mission = await tx.mission.findUniqueOrThrow({ where: { id } });
-    const { status, ...details } = input;
+    const { status, requiredSkillIds, optionalSkillIds, ...details } = input;
+    const skillSelectionChanged = requiredSkillIds !== undefined || optionalSkillIds !== undefined || input.skills !== undefined;
+    const selection = skillSelectionChanged ? missionSkillSelection({ skills: input.skills, requiredSkillIds, optionalSkillIds }) : null;
+    if (selection) details.skills = [...selection.requiredSkillIds, ...selection.optionalSkillIds].map(skillId => escoSkillsById.get(skillId)!.name).join(", ");
     const acceptedCount = await tx.application.count({ where: { missionId: id, status: "ACCEPTED" } });
     if (acceptedCount && (input.date !== undefined || input.startTime !== undefined || input.endTime !== undefined)) {
       throw new RecruiterError(409, "Les horaires sont figés dès qu’un travailleur est accepté");
@@ -78,7 +106,7 @@ export async function updateMission(recruiterId: number, id: number, input: z.in
         address: input.address ?? mission.address,
         date: input.date ?? mission.date?.toISOString().slice(0, 10),
         startTime: input.startTime ?? mission.startTime, endTime: input.endTime ?? mission.endTime,
-        pay: input.pay ?? mission.pay, capacity, skills: input.skills ?? mission.skills,
+        pay: input.pay ?? mission.pay, capacity, skills: selection ? details.skills : "",
         experience: input.experience ?? mission.experience ?? undefined, status: "PUBLISHED",
       });
       if (!parsed.success) throw new RecruiterError(400, parsed.error.issues[0].message);
@@ -93,6 +121,7 @@ export async function updateMission(recruiterId: number, id: number, input: z.in
       }
     }
     const updated = await tx.mission.update({ where: { id }, data: { ...details, date: input.date ? new Date(`${input.date}T00:00:00Z`) : undefined, status: nextStatus } });
+    if (selection) await persistMissionSkills(tx, id, selection);
     const changed = nextStatus !== mission.status || Object.entries(details).some(([key, value]) => key === "date" ? value !== mission.date?.toISOString().slice(0, 10) : value !== mission[key as keyof typeof mission]);
     if (changed) {
       const recipients = await tx.application.findMany({ where: { missionId: id, status: { in: ["PENDING", "ACCEPTED"] } }, select: { workerId: true } });

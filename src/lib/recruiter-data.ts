@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import prisma from "./prisma";
 import { requirePageRole } from "./authorization";
 
-export const missionInclude = { _count: { select: { applications: true } }, applications: { where: { status: "ACCEPTED" }, select: { id: true } } } as const;
+export const missionInclude = { _count: { select: { applications: true } }, applications: { where: { status: "ACCEPTED" }, select: { id: true } }, requiredSkills: { select: { required: true, skill: { select: { name: true, aliases: true } } } } } as const;
 export const workerSelect = { id: true, firstName: true, name: true, city: true, avatarUrl: true, skills: true, bio: true, experience: true, languages: true } as const;
 export async function ownedMission(value: string) {
   const user = await requirePageRole(["RECRUTEUR"]);
